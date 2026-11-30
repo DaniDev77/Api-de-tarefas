@@ -9,6 +9,9 @@ import { inicial, tituloTela } from '../ui/pecas.js';
 import { store, perfilAtual, definirPerfil, definirFonte, definirApiUrl, definirTema, definirFundo, testarConexao, reiniciarDemonstracao, carregarTudo } from '../state.js';
 import { abrirFormPerfil } from '../forms/perfil-form.js';
 import { API_PADRAO, APP } from '../config.js';
+import { janelaAvisos, definirJanelaAvisos, testarAviso } from '../ui/lembretes.js';
+import { permissaoNotificacao, pedirPermissao } from '../ui/notificar.js';
+import { textoDeMinutos } from '../domain/rotina.js';
 
 export const urlSwagger = (apiUrl) => apiUrl.replace(/\/api\/?$/i, '') + '/swagger';
 
@@ -123,9 +126,42 @@ export default {
                   ['desligado', 'Sem fundo', 'square'],
                 ].map(([v, r, i]) => html`<label class="segmento"><input type="radio" name="fundo" value="${v}" ${s.fundo === v ? 'checked' : ''}><span>${icone(i, { tamanho: 15 })}${r}</span></label>`)}
               </div>
-              <p class="campo__ajuda">As cores do fundo mudam com o período do dia e ficam mais vivas conforme você cumpre a pauta. Se o aparelho pede menos movimento, o fundo fica parado.</p>
+              <p class="campo__ajuda">O fundo é água em movimento: a cor muda com o período do dia, a luz aumenta conforme você cumpre a pauta e cada tarefa feita cai como uma gota. Se o aparelho pede menos movimento, o fundo fica parado.</p>
             </div>`,
           })}
+
+          ${(() => {
+            const { das, ate } = janelaAvisos();
+            const permissao = permissaoNotificacao();
+            return secao({
+              id: 'aj-lembretes',
+              titulo: 'Lembretes',
+              texto: 'Os hábitos sem horário que têm aviso (como beber água) lembram você no intervalo escolhido em cada hábito, enquanto o Pauta estiver aberto.',
+              corpo: html`<div class="form__linha ajuste__janela">
+                  <div class="campo" data-campo="avisosDas">
+                    <label class="campo__rotulo" for="aj-das">Avisar a partir de</label>
+                    <input id="aj-das" name="avisosDas" type="time" class="entrada entrada--compacta" value="${textoDeMinutos(das)}">
+                  </div>
+                  <div class="campo" data-campo="avisosAte">
+                    <label class="campo__rotulo" for="aj-ate">Até</label>
+                    <input id="aj-ate" name="avisosAte" type="time" class="entrada entrada--compacta" value="${textoDeMinutos(ate)}">
+                    <p class="campo__erro" id="erro-avisosAte" hidden></p>
+                  </div>
+                </div>
+                <div class="ajuste__sub">
+                  <p class="campo__rotulo">Notificações do sistema</p>
+                  ${permissao === 'granted'
+                    ? html`<p class="ajuste__ok">${icone('circle-check', { tamanho: 18 })}Permitidas. Com o Pauta em outra aba ou minimizado, o aviso aparece no sistema, com os botões "Bebi" e "Silenciar hoje".</p>`
+                    : permissao === 'denied'
+                      ? html`<p class="campo__ajuda">Bloqueadas neste navegador. Para liberar, clique no cadeado ao lado do endereço do site e permita as notificações.</p>`
+                      : permissao === 'indisponivel'
+                        ? html`<p class="campo__ajuda">Este navegador não mostra notificações do sistema. Os avisos aparecem dentro do Pauta.</p>`
+                        : html`<button type="button" class="botao botao--secundario" data-permitir-avisos>${icone('bell', { tamanho: 16 })}Permitir notificações</button>
+                            <p class="campo__ajuda">Sem permissão, os avisos aparecem só dentro do Pauta, com a aba aberta.</p>`}
+                  <button type="button" class="botao-texto" data-testar-aviso>Testar um aviso</button>
+                </div>`,
+            });
+          })()}
 
           ${secao({
             id: 'aj-instalar',
@@ -162,6 +198,18 @@ export default {
         toast(e.target.value === 'demo' ? 'Modo demonstração ligado' : 'Conectando à API', { tipo: 'info' });
       }
       if (e.target.name === 'tema') definirTema(e.target.value);
+      if (e.target.name === 'avisosDas' || e.target.name === 'avisosAte') {
+        const das = raiz.querySelector('#aj-das').value;
+        const ate = raiz.querySelector('#aj-ate').value;
+        const erro = raiz.querySelector('#erro-avisosAte');
+        if (definirJanelaAvisos(das, ate)) {
+          erro.hidden = true;
+          toast(`Avisos das ${das} às ${ate}`, { tipo: 'sucesso', chave: 'avisos-janela' });
+        } else {
+          erro.textContent = 'O fim precisa vir depois do início.';
+          erro.hidden = false;
+        }
+      }
       if (e.target.name === 'fundo') definirFundo(e.target.value);
     });
 
@@ -201,6 +249,11 @@ export default {
         }
       }
       if (e.target.closest('[data-padrao]')) raiz.querySelector('#aj-url').value = API_PADRAO;
+      if (e.target.closest('[data-permitir-avisos]')) {
+        await pedirPermissao();
+        desenhar(store.get());
+      }
+      if (e.target.closest('[data-testar-aviso]')) testarAviso();
       if (e.target.closest('[data-sincronizar-agora]')) {
         await carregarTudo();
         toast('Dados sincronizados', { tipo: 'sucesso' });

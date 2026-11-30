@@ -1,17 +1,22 @@
 // Foco: um cronômetro para um item da pauta (estudar, ler, treinar).
-// Enquanto roda, o item fica "Fazendo agora" (EmAndamento) na API; ao terminar, um toque marca como feito.
+// Enquanto roda, o item fica "Fazendo agora" (EmAndamento) na API. Quando o tempo acaba, o Pauta avisa e
+// a pessoa decide: "Concluído" (o item fica feito) ou mais tempo (ela escolhe quantos minutos).
+// Feito: realizado = quando o foco começou, concluído = quando ela apertou "Concluído".
+// Se começou depois do horário, o item fica "feito com atraso".
 // O cronômetro guarda a hora de término, não um contador: fechar a aba ou recarregar não perde o tempo.
 import { html, morph } from '../core/html.js';
 import { hora } from '../core/format.js';
 import { STATUS, estaAberta, estaFeita, tomArea } from '../domain/enums.js';
 import * as R from '../domain/rotina.js';
-import { store, perfilAtual, iniciarFoco, pausarFoco, retomarFoco, encerrarFoco, restanteFoco, mudarStatus } from '../state.js';
+import { store, perfilAtual, iniciarFoco, maisTempoNoFoco, concluirFoco, pausarFoco, retomarFoco, encerrarFoco, restanteFoco, focoAcabou, mudarStatus } from '../state.js';
 import { icone } from '../ui/icons.js';
 import { tituloTela, ponto } from '../ui/pecas.js';
 import { navegar } from '../core/router.js';
 import { abrirDetalhesItem } from '../forms/item-form.js';
+import { pedirPermissao, permissaoNotificacao } from '../ui/notificar.js';
 
 const PADROES = [15, 25, 45, 60];
+const MAIS_TEMPO = [5, 10, 15, 25, 45]; // quando o tempo acaba: quantos minutos a mais
 
 /** 1534000 ms -> "25:34"; acima de uma hora, "1:05:00". */
 export function relogio(ms) {
@@ -38,22 +43,19 @@ async function manterTelaAcesa(ligar) {
   }
 }
 
-function avisarFim(titulo) {
-  navigator.vibrate?.([120, 80, 120]);
-  if (document.visibilityState !== 'visible' && 'Notification' in window && Notification.permission === 'granted') {
-    try {
-      new Notification('Foco concluído', { body: `${titulo}: tempo encerrado. Marque como feito no Pauta.`, icon: 'assets/icone-192.png' });
-    } catch {
-      /* alguns navegadores só notificam pelo service worker */
-    }
-  }
+/** "Feito às 14:00, com 1 h de atraso." / "Feito às 13:02, no horário." */
+function textoRealizado(t) {
+  const r = R.realizadaEm(t);
+  if (!r) return 'Feito.';
+  const atraso = R.minutosDeAtraso(t);
+  return `Feito às ${R.horaTexto(r)}${atraso > 0 ? `, com ${R.textoAtraso(atraso)} de atraso` : ', no horário'}.`;
 }
 
 export default {
   titulo: 'Foco',
   montar(raiz, { query, estado }) {
     let minutosEscolhidos = null;
-    let terminouAvisado = false;
+    let desenhadoEm = 0;
 
     // sem item na URL: o foco em andamento, ou o item de hoje que faz mais sentido agora
     const tarefaAlvo = (s) => {
@@ -93,17 +95,20 @@ export default {
       const restante = f ? restanteFoco(f) : minutosEscolhidos * 60_000;
       const total = f ? f.duracaoMs : minutosEscolhidos * 60_000;
       const fracao = total ? 1 - restante / total : 0;
-      const fase = !f ? 'pronto' : restante <= 0 ? 'terminou' : f.pausado ? 'pausado' : 'rodando';
+      // acabou: o tempo terminou e o foco espera a pessoa ("Concluído" ou mais tempo)
+      const fase = !f ? 'pronto' : f.pausado ? 'pausado' : focoAcabou(f) ? 'acabou' : 'rodando';
+      const passou = fase === 'acabou' ? Math.floor((Date.now() - f.fimEm) / 60_000) : 0;
       const categoria = s.categorias.find((c) => c.id === t.categoriaId);
       const r = 132;
       const c = 2 * Math.PI * r;
 
       const textoFase = {
-        pronto: estaFeita(t) ? 'Este item já está feito.' : 'Pronto para começar.',
+        pronto: estaFeita(t) ? textoRealizado(t) : 'Pronto para começar.',
         rodando: `Termina às ${hora(new Date(Date.now() + restante))}.`,
         pausado: 'Pausado.',
-        terminou: 'Tempo encerrado. Bom trabalho.',
+        acabou: `Acabou às ${hora(new Date(f?.fimEm ?? Date.now()))}${passou >= 1 ? `, há ${R.textoIntervalo(passou)}` : ''}.`,
       }[fase];
+      const comeco = f ? new Date(f.iniciadoEm ?? t.iniciadaEm ?? Date.now()) : null;
 
       // ao lado: a nota do item e o que vem depois dele hoje
       const indice = R.indiceRotina(s.tarefas, perfil.id, s.habitos);
@@ -145,35 +150,57 @@ export default {
                 </div>`
               : ''}
 
+            ${fase === 'acabou'
+              ? html`<p class="foco__pergunta">Terminou?</p>`
+              : ''}
+
             <div class="foco__acoes">
               ${fase === 'pronto'
                 ? html`<button type="button" class="botao botao--primario foco__principal" data-comecar ${estaFeita(t) ? 'disabled' : ''}>${icone('play', { tamanho: 16 })}Começar</button>`
                 : ''}
               ${fase === 'rodando' ? html`<button type="button" class="botao botao--secundario" data-pausar>${icone('pause', { tamanho: 16 })}Pausar</button>` : ''}
               ${fase === 'pausado' ? html`<button type="button" class="botao botao--primario" data-retomar>${icone('play', { tamanho: 16 })}Retomar</button>` : ''}
-              ${fase === 'terminou' ? html`<button type="button" class="botao botao--primario foco__principal" data-concluir>${icone('check', { tamanho: 16 })}Marcar como feito</button>
-                <button type="button" class="botao botao--secundario" data-mais-cinco>Mais 5 min</button>` : ''}
+              ${fase === 'acabou' ? html`<button type="button" class="botao botao--primario foco__principal" data-concluir>${icone('check', { tamanho: 16 })}Concluído</button>` : ''}
               ${fase === 'rodando' || fase === 'pausado' ? html`<button type="button" class="botao botao--fantasma" data-concluir>${icone('check', { tamanho: 16 })}Terminei antes</button>` : ''}
-              ${f ? html`<button type="button" class="botao botao--fantasma" data-parar>Parar sem marcar</button>` : ''}
             </div>
-            <p class="foco__nota">Enquanto o foco roda, o item aparece como "Fazendo agora" em todos os aparelhos ligados à API.${'Notification' in window && Notification.permission === 'default' ? html` <button type="button" class="botao-texto" data-avisar>Avisar quando terminar</button>` : ''}</p>
+
+            ${fase === 'acabou'
+              ? html`<div class="foco__mais" role="group" aria-labelledby="foco-mais-rotulo">
+                  <p class="foco__mais-rotulo" id="foco-mais-rotulo">Ainda não terminou? Mais tempo:</p>
+                  <div class="foco__mais-opcoes">
+                    ${MAIS_TEMPO.map((m) => html`<button type="button" class="chip" data-mais-tempo="${m}">+${m} min</button>`)}
+                  </div>
+                  <form class="foco__outro" data-outro data-morph-manter novalidate>
+                    <label for="foco-outro">Outro tempo</label>
+                    <input id="foco-outro" name="minutos" type="number" inputmode="numeric" min="1" max="240" step="1" class="entrada entrada--compacta foco__outro-numero" value="30" aria-describedby="foco-outro-erro">
+                    <span class="foco__outro-unidade">min</span>
+                    <button type="submit" class="botao botao--secundario botao--p">Continuar</button>
+                    <p class="campo__erro" id="foco-outro-erro" hidden></p>
+                  </form>
+                </div>`
+              : ''}
+
+            ${f ? html`<div class="foco__parar"><button type="button" class="botao-texto" data-parar>Parar sem marcar</button></div>` : ''}
+            <p class="foco__nota">${fase === 'acabou'
+              ? `O Pauta não marca sozinho: ao tocar em Concluído, o item fica feito com a hora em que você começou (${R.horaTexto(comeco)}).${R.minutosDeAtraso({ ...t, status: STATUS.CONCLUIDA, iniciadaEm: comeco }) > 0 ? ' Como começou depois do horário, ele aparece como feito com atraso.' : ''}`
+              : 'Quando o tempo acabar, o Pauta avisa e você decide: Concluído ou mais tempo. O item fica feito com a hora em que você começou; se começou depois do horário, aparece como feito com atraso.'}${permissaoNotificacao() === 'default' ? html` <button type="button" class="botao-texto" data-avisar>Avisar quando o tempo acabar</button>` : ''}</p>
           </div>
           ${lado}
           </div>
         </div>`
       );
 
-      if (fase === 'terminou' && !terminouAvisado) {
-        terminouAvisado = true;
-        avisarFim(t.titulo);
-      }
       manterTelaAcesa(fase === 'rodando');
+      desenhadoEm = Date.now();
     };
 
-    // o anel e o texto andam a cada segundo (sem passar pelo estado global)
+    // o anel e o texto andam a cada segundo (sem passar pelo estado global); depois que o tempo acaba,
+    // só o "há N min" muda, então basta redesenhar de vez em quando
     const tique = setInterval(() => {
       const s = store.get();
-      if (s.foco && !s.foco.pausado) desenhar(s);
+      if (!s.foco || s.foco.pausado) return;
+      if (focoAcabou(s.foco) && s.foco.avisadoEm && Date.now() - desenhadoEm < 15_000) return;
+      desenhar(s);
     }, 1000);
 
     raiz.addEventListener('change', (e) => {
@@ -184,17 +211,16 @@ export default {
     });
     raiz.addEventListener('click', async (e) => {
       // descobre QUAL botão foi clicado antes de qualquer espera: durante o "await" a tela se
-      // redesenha e o mesmo botão pode virar outro (o "Mais 5 min" vira o "Terminei antes")
-      const botao = e.target.closest('[data-comecar], [data-pausar], [data-retomar], [data-mais-cinco], [data-concluir], [data-parar], [data-detalhes], [data-avisar]');
+      // redesenha e o mesmo botão pode virar outro
+      const botao = e.target.closest('[data-comecar], [data-pausar], [data-retomar], [data-mais-tempo], [data-concluir], [data-parar], [data-detalhes], [data-avisar]');
       if (!botao) return;
-      const acao = Object.keys(botao.dataset).find((k) => ['comecar', 'pausar', 'retomar', 'maisCinco', 'concluir', 'parar', 'detalhes', 'avisar'].includes(k));
+      const acao = Object.keys(botao.dataset).find((k) => ['comecar', 'pausar', 'retomar', 'maisTempo', 'concluir', 'parar', 'detalhes', 'avisar'].includes(k));
       const s = store.get();
       const t = tarefaAlvo(s);
       if (!t) return;
       switch (acao) {
         case 'comecar':
           if (s.foco && s.foco.tarefaId !== t.id) await encerrarFoco({ concluir: false });
-          terminouAvisado = false;
           await iniciarFoco(t.id, minutosEscolhidos ?? 25);
           break;
         case 'pausar':
@@ -203,12 +229,12 @@ export default {
         case 'retomar':
           retomarFoco();
           break;
-        case 'maisCinco':
-          terminouAvisado = false;
-          await iniciarFoco(t.id, 5);
+        case 'maisTempo':
+          // continua o mesmo foco: o início (a hora "realizada") não muda
+          await maisTempoNoFoco(Number(botao.dataset.maisTempo));
           break;
         case 'concluir':
-          if (s.foco?.tarefaId === t.id) await encerrarFoco({ concluir: true });
+          if (s.foco?.tarefaId === t.id) await concluirFoco();
           else await mudarStatus(t.id, STATUS.CONCLUIDA).catch(() => {});
           navegar('hoje');
           break;
@@ -219,10 +245,28 @@ export default {
           abrirDetalhesItem(t);
           break;
         case 'avisar':
-          await Notification.requestPermission().catch(() => {});
+          await pedirPermissao();
           desenhar(store.get());
           break;
       }
+    });
+    // "Outro tempo": de 1 a 240 minutos
+    raiz.addEventListener('submit', async (e) => {
+      const form = e.target.closest('[data-outro]');
+      if (!form) return;
+      e.preventDefault();
+      const n = Number(form.minutos.value);
+      const erro = form.querySelector('.campo__erro');
+      if (!Number.isInteger(n) || n < 1 || n > 240) {
+        erro.textContent = 'Use de 1 a 240 minutos.';
+        erro.hidden = false;
+        form.minutos.setAttribute('aria-invalid', 'true');
+        form.minutos.focus();
+        return;
+      }
+      erro.hidden = true;
+      form.minutos.removeAttribute('aria-invalid');
+      await maisTempoNoFoco(n);
     });
     const aoVoltar = () => {
       if (document.visibilityState === 'visible') desenhar(store.get());

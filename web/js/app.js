@@ -3,7 +3,7 @@ import { html, raw, render, morph } from './core/html.js';
 import { iniciarRoteador, navegar, lerRota } from './core/router.js';
 import { hora } from './core/format.js';
 import { APP, SINCRONIZAR_APOS_MS } from './config.js';
-import { store, carregarTudo, definirTema, efetivarExclusoesPendentes, perfilAtual, restanteFoco } from './state.js';
+import { store, carregarTudo, definirTema, efetivarExclusoesPendentes, perfilAtual, restanteFoco, focoAcabou, ouvirNotificacoesDoFoco } from './state.js';
 import { indiceRotina, situacaoSerie, itensDoDia, resumoDia } from './domain/rotina.js';
 import { icone, marca } from './ui/icons.js';
 import { inicial } from './ui/pecas.js';
@@ -69,6 +69,13 @@ function pilulaFoco(s) {
   const f = s.foco;
   if (!f || rota.nome === 'foco') return '';
   const t = s.tarefas.find((x) => x.id === f.tarefaId);
+  // o tempo acabou: a pílula chama a atenção até a pessoa decidir (Concluído ou mais tempo)
+  if (focoAcabou(f)) {
+    return html`<a class="foco-pilula foco-pilula--acabou" href="#/foco?tarefa=${f.tarefaId}" aria-label="O tempo do foco acabou: ${t?.titulo ?? 'item'}. Abrir para concluir ou continuar">
+      <span class="foco-pilula__tempo">${icone('bell', { tamanho: 14 })}Tempo acabou</span>
+      <span class="foco-pilula__titulo">${t?.titulo ?? 'Foco'}</span>
+    </a>`;
+  }
   return html`<a class="foco-pilula" href="#/foco?tarefa=${f.tarefaId}" aria-label="Foco em andamento: ${t?.titulo ?? 'item'}">
     <span class="foco-pilula__tempo">${icone(f.pausado ? 'pause' : 'timer', { tamanho: 14 })}<span data-relogio-foco>${relogio(restanteFoco(f))}</span>${f.pausado ? ' · pausado' : ''}</span>
     <span class="foco-pilula__titulo">${t?.titulo ?? 'Foco'}</span>
@@ -356,6 +363,7 @@ function iniciar() {
   registrarServiceWorker();
   carregarTudo();
   iniciarLembretes();
+  ouvirNotificacoesDoFoco();
 }
 
 iniciar();

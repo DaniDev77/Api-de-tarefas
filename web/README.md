@@ -91,7 +91,9 @@ Para mostrar a um cliente, abra direto `http://127.0.0.1:5500/index.html?demo`: 
 | Item da pauta de um dia | `Tarefa` | Gerada pela API quando o dia chega (`POST /api/Habito/gerar`), com `HabitoId`, `DataInicio` e `DataLimite` (fim). Item avulso não tem hábito nem início. |
 | Dias que ainda não chegaram | nada no banco | O site calcula os itens previstos a partir dos hábitos. |
 | Feito / Pulado | `Status` 3 / 4 | Pulado (Cancelada) não conta como falha nem como feito. |
-| Foco rodando | `Status` 2 | O item fica "Em andamento" enquanto o cronômetro roda. |
+| Foco rodando | `Status` 2 + `IniciadaEm` | O item fica "Em andamento" enquanto o cronômetro roda, com a hora em que o foco começou. |
+| Feito pelo foco | `Status` 3 + `IniciadaEm` + `ConcluidaEm` | Quando o tempo acaba, a pessoa toca em **Concluído** (ou escolhe mais tempo). Realizado = início do foco; concluído = a hora do toque. |
+| Feito com atraso | `MinutosDeAtraso`, `ConcluidaComAtraso` (calculados) | Começou mais de 5 min depois do fim do horário (ou do horário, no avulso). Ex.: marcado às 13:00, foco começou às 14:00 → "feito às 14:00 · com atraso de 1 h". |
 
 - **Ao abrir o app**: `GET /api/Habito`, `GET /api/Tarefa?de=` (últimos 200 dias) e `POST /api/Habito/gerar` para hoje e os 13 dias anteriores. Dia em que o app não foi aberto aparece como "não marcado".
 - **Criar um hábito**: um `POST /api/Habito`. Nada de semanas de tarefas de uma vez.
@@ -100,7 +102,9 @@ Para mostrar a um cliente, abra direto `http://127.0.0.1:5500/index.html?demo`: 
 - **Encerrar**: `Ativo = false`; os itens que ainda não começaram saem e o histórico fica no Progresso.
 - **Sequência**: dias (ou vezes, para hábitos que não são diários) seguidos com tudo feito. Dia pulado não quebra a sequência.
 - **Constância**: feitos ÷ (feitos + não marcados), sem contar os pulados.
-- **Avisos**: com o app aberto, das 8h às 22h, no intervalo escolhido, enquanto o lembrete não foi marcado.
+- **Avisos** (água e outros hábitos sem horário): com o app aberto, a cada N minutos que a pessoa escolhe no hábito (de 5 a 720), dentro da janela de Ajustes → Lembretes (padrão das 8h às 22h). O intervalo conta do último aviso ou do último "Bebi". Continuam depois de marcar (água se bebe o dia todo); param com "Silenciar hoje" ou "Pular hoje". Com o app em segundo plano, vão também como notificação do sistema, com os botões "Bebi" e "Silenciar hoje".
+- **Marcado sem foco**: a hora da marcação é a realizada. Item de um dia que já passou, marcado depois, fica no próprio horário (não vira atraso).
+- **API sem os campos novos**: o site funciona igual, só não mostra a hora realizada nem a tag de atraso.
 - **API antiga** (sem `HabitoController`): o site percebe (404 em `/api/Habito`) e volta ao modo anterior, criando as tarefas das próximas semanas. Os hábitos antigos com o mesmo nome e área viram hábitos da API ao estender ou editar, e o histórico continua junto.
 
 ## Escreva como fala
@@ -111,6 +115,8 @@ O campo "Adicionar à pauta" entende frases e mostra a leitura antes de salvar:
 |---|---|
 | `academia 18h30 seg qua sex` | hábito: seg, qua e sex às 18:30, por 4 semanas |
 | `beber água 4x ao dia` | hábito: todo dia às 09:00, 12:00, 15:00 e 18:00 |
+| `beber água a cada 40 min` | hábito sem horário, todo dia, com aviso a cada 40 min |
+| `alongar de hora em hora` / `a cada 1h30` | aviso a cada 1 h / 1 h 30 min |
 | `acordar 6h30 dias úteis` | hábito: dias úteis às 06:30 |
 | `lavar roupa toda terça e quinta às 19h por 2 semanas` | hábito por 2 semanas |
 | `dentista amanhã 14h #saúde` | item avulso amanhã às 14:00, na área Saúde |
@@ -124,9 +130,9 @@ A área é adivinhada pelo título (água → Saúde, academia → Treino, estud
 - **Ritmo do dia**: cada item é um ponto no seu horário; a linha verde é o agora. Clique num ponto para ir ao item.
 - **Agora**: o que fazer neste momento (o que ficou para trás, o próximo, ou "dia completo"), com Fiz, Pular hoje e Adiar 1 h.
 - **Semana**: anéis mostram quanto de cada dia foi feito; ← → trocam o dia.
-- **Foco**: guarda a hora de término, então recarregar a página não perde o tempo; mantém a tela acesa e pode avisar quando terminar.
+- **Foco**: guarda a hora de término, então recarregar a página não perde o tempo; mantém a tela acesa. Quando o tempo acaba, nada é marcado sozinho: o anel pulsa e a pessoa escolhe **Concluído** ou **mais tempo** (+5, +10, +15, +25, +45 min ou outro valor). Fora da tela do foco aparece um aviso fixo com "Concluído" e "Mais tempo"; com o app em segundo plano, uma notificação do sistema com "Concluído" e "Mais 5 min". A pílula do foco e o painel Agora mostram "Tempo acabou" até a pessoa decidir.
 - **Instalável**: no celular, "Adicionar à tela inicial" abre o Pauta em tela cheia (manifest + service worker).
-- **Fundo vivo**: manchas de cor macias derivam devagar atrás da folha. As cores mudam com o período do dia (manhã, tarde, noite), ficam mais fortes conforme a pauta do dia é cumprida, e uma onda na cor da área sai do botão quando um item é marcado. Em Ajustes → Aparência dá para deixar parado ou sem fundo. Só anima `transform` e `opacity`, e para sozinho se o aparelho pede menos movimento.
+- **Fundo de água** (WebGL, `ui/agua.js`): a cor flui devagar como água e a luz da superfície (cáusticas) dança no fundo. As cores mudam com o período do dia, a luz aumenta conforme a pauta do dia é cumprida, e cada item feito (pelo botão, pelo foco ou pelo "Bebi") cai como uma gota: anéis que se abrem e acendem na cor da área. Dia completo: a água se ilumina e três gotas caem no centro. O mouse passando deixa ondinhas. Atrás da barra lateral a água fica mais calma para o texto continuar legível (contraste ≥ 4,5:1 medido no pior pixel). Desenha em resolução reduzida, a 30 quadros por segundo quando está calma e 60 com gotas. Sem WebGL (ou se o navegador derrubar o contexto), volta para as manchas em CSS. Em Ajustes → Aparência dá para deixar parado ou sem fundo, e para sozinho se o aparelho pede menos movimento.
 - **Notificações**: entram com mola, deslizam quando outra entra ou sai, e dá para arrastar para o lado para dispensar. Item feito solta faíscas, dia completo solta confete, e o lembrete balança a figura como um sino. Passar o mouse pausa o tempo.
 
 
@@ -146,7 +152,7 @@ web/
 │   ├── componentes.css     botões, campos, chips, painéis, diálogos, menu, notificações, paleta
 │   ├── layout.css          lateral no computador; barra e abas no celular
 │   ├── telas.css           Hoje, Progresso, Rotina, Foco, Ajustes, boas-vindas
-│   └── fundo.css           o fundo vivo: manchas, onda, modos animado/parado/desligado
+│   └── fundo.css           o fundo: a tela da água e, sem WebGL, as manchas e a onda em CSS
 └── js/
     ├── app.js              inicialização: rotas, atalhos, tema, sincronização, PWA
     ├── config.js           nome do produto, endereço da API, semanas por hábito
@@ -157,8 +163,8 @@ web/
     │   ├── enums.js        espelho de StatusTarefa e PrioriedadeTarefa + tons das áreas
     │   ├── rotina.js       hábitos, sequências, constância, períodos, datas em série (funções puras)
     │   └── frase.js        leitura das frases da adição rápida
-    ├── ui/                 ícones, diálogo, menu, notificação (toast.js), fundo vivo (fundo.js), figuras das notificações,
-    │                       lembretes, dica, paleta, "segure para marcar"
+    ├── ui/                 ícones, diálogo, menu, notificação (toast.js), fundo (fundo.js + agua.js, o shader da água),
+    │                       notificações do sistema (notificar.js), lembretes, figuras, dica, paleta, "segure para marcar"
     ├── forms/              detalhes do item, hábito, área e perfil
     ├── vendor/charts.js    gráficos em SVG (da taste-skill)
     └── views/              hoje, adicao, boas-vindas, progresso, rotina, foco, ajustes, conexao

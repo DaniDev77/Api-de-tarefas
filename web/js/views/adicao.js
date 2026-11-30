@@ -12,7 +12,7 @@ import { tomArea } from '../domain/enums.js';
 import { store, criarItem, criarHabito, garantirArea } from '../state.js';
 import { icone } from '../ui/icons.js';
 
-const EXEMPLOS = ['beber água 4x ao dia', 'acordar 6h30 dias úteis', 'academia 18h seg qua sex', 'dentista amanhã 14h'];
+const EXEMPLOS = ['beber água a cada 40 min', 'acordar 6h30 dias úteis', 'academia 18h seg qua sex', 'dentista amanhã 14h'];
 
 /** Horário quando a frase não diz: a próxima hora cheia (hoje) ou 9h (outro dia). */
 function horarioPadrao(dia, agora = new Date()) {
@@ -46,12 +46,13 @@ export function adicaoRapida({ dia }) {
     let habito = null;
     if (p.dias) {
       const dataInicio = inicioDoDia(diaBase) < inicioDoDia(agora) ? inicioDoDia(agora) : inicioDoDia(diaBase);
-      const umHorario = p.horarios.length === 1;
+      // "a cada 40 min" vira sem horário, com aviso nesse intervalo
+      const umHorario = p.horarios.length === 1 && !p.intervalo;
       habito = {
         dias: p.dias,
         horaInicio: umHorario ? p.horarios[0] : null,
         horaFim: umHorario ? fimSugerido(p.horarios[0], p.titulo) : null,
-        lembrarACadaMinutos: p.horarios.length > 1 ? intervaloEntre(p.horarios) : null,
+        lembrarACadaMinutos: p.intervalo ?? (p.horarios.length > 1 ? intervaloEntre(p.horarios) : null),
         dataInicio,
         dataFim: p.semanas ? somarDias(dataInicio, p.semanas * 7 - 1) : null,
       };

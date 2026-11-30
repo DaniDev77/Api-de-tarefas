@@ -9,19 +9,14 @@ import { store, criarHabito, editarHabito, encerrarHabito, estenderHabito } from
 import { abrirModal, confirmar } from '../ui/modal.js';
 import { abrirFormArea } from './area-form.js';
 import { campo, mostrarErros, limparErros, ligarAtalhoEnvio, estadoEnviando } from './campos.js';
-import { SEMANAS_PADRAO } from '../config.js';
-import { pedirPermissaoAvisos } from '../ui/lembretes.js';
+import { SEMANAS_PADRAO, INTERVALO_AVISO } from '../config.js';
+import { janelaAvisos } from '../ui/lembretes.js';
+import { pedirPermissao } from '../ui/notificar.js';
 
 // prazo ao criar: 0 = sem prazo
 const PRAZOS = [0, 2, 4, 8];
-const AVISOS = [
-  { valor: '', rotulo: 'Não avisar' },
-  { valor: '30', rotulo: 'A cada 30 min' },
-  { valor: '60', rotulo: 'A cada 1 h' },
-  { valor: '120', rotulo: 'A cada 2 h' },
-  { valor: '180', rotulo: 'A cada 3 h' },
-  { valor: '240', rotulo: 'A cada 4 h' },
-];
+// atalhos para o intervalo dos avisos (a pessoa pode escrever qualquer valor de 5 a 720 minutos)
+const INTERVALOS = [15, 20, 30, 45, 60, 90, 120];
 
 /** Os valores iniciais do formulário, venham de um hábito, de uma série antiga ou de uma sugestão. */
 function valoresIniciais(serie, sugestao, s) {
@@ -108,13 +103,21 @@ export function abrirFormHabito({ serie = null, sugestao = null } = {}) {
       </div>
       <div class="form-habito__lembrete" data-sem-horario ${v.semHorario ? '' : 'hidden'}>
         <p class="campo__ajuda">Vale o dia todo e nunca fica atrasado. Bom para água, alongar, remédio.</p>
-        ${campo({
-          nome: 'lembrarACadaMinutos',
-          rotulo: 'Lembrar',
-          controle: html`<select id="f-lembrarACadaMinutos" name="lembrarACadaMinutos" class="entrada entrada--compacta">
-            ${AVISOS.map((a) => html`<option value="${a.valor}" ${String(v.aviso) === a.valor ? 'selected' : ''}>${a.rotulo}</option>`)}
-          </select>`,
-        })}
+        <label class="interruptor"><input type="checkbox" role="switch" name="avisar" ${v.aviso ? 'checked' : ''}><span class="interruptor__trilho" aria-hidden="true"></span>Avisar durante o dia</label>
+        <div class="intervalo" data-bloco-intervalo ${v.aviso ? '' : 'hidden'}>
+          <div class="campo" data-campo="lembrarACadaMinutos">
+            <label class="campo__rotulo" for="f-lembrarACadaMinutos">A cada</label>
+            <div class="intervalo__linha">
+              <input id="f-lembrarACadaMinutos" name="lembrarACadaMinutos" type="number" inputmode="numeric" min="${INTERVALO_AVISO.min}" max="${INTERVALO_AVISO.max}" step="1" class="entrada entrada--compacta intervalo__numero" value="${v.aviso || 30}">
+              <span class="intervalo__unidade">minutos</span>
+            </div>
+            <p class="campo__erro" id="erro-lembrarACadaMinutos" hidden></p>
+          </div>
+          <div class="chips intervalo__atalhos" role="group" aria-label="Intervalos comuns">
+            ${INTERVALOS.map((m) => html`<button type="button" class="chip chip--p" data-intervalo="${m}" aria-pressed="${Number(v.aviso || 30) === m ? 'true' : 'false'}">${R.textoIntervalo(m)}</button>`)}
+          </div>
+          <p class="campo__ajuda" data-intervalo-texto aria-live="polite"></p>
+        </div>
       </div>
     </fieldset>
 
@@ -167,7 +170,7 @@ export function abrirFormHabito({ serie = null, sugestao = null } = {}) {
           dias: diasMarcados(),
           horaInicio: lembrete ? null : form.horaInicio.value || null,
           horaFim: lembrete ? null : form.horaFim.value || null,
-          lembrarACadaMinutos: lembrete ? Number(form.lembrarACadaMinutos.value) || null : null,
+          lembrarACadaMinutos: lembrete && form.avisar.checked ? Math.round(Number(form.lembrarACadaMinutos.value)) || null : null,
           descricao: form.descricao.value.trim(),
         };
         if (!editando) {
@@ -181,16 +184,32 @@ export function abrirFormHabito({ serie = null, sugestao = null } = {}) {
         return dados;
       };
 
+      /** "Das 08:00 às 22:00: cerca de 28 avisos por dia." e o atalho marcado */
+      const mostrarIntervalo = () => {
+        form.querySelector('[data-bloco-intervalo]').hidden = !form.avisar.checked;
+        const n = Math.round(Number(form.lembrarACadaMinutos.value));
+        form.querySelectorAll('button[data-intervalo]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.intervalo) === n)));
+        const saida = form.querySelector('[data-intervalo-texto]');
+        const { das, ate } = janelaAvisos();
+        if (!Number.isFinite(n) || n < INTERVALO_AVISO.min || n > INTERVALO_AVISO.max) {
+          saida.textContent = `Use de ${INTERVALO_AVISO.min} a ${INTERVALO_AVISO.max} minutos.`;
+          return;
+        }
+        const vezes = Math.floor((ate - das) / n);
+        saida.textContent = `Das ${R.textoDeMinutos(das)} às ${R.textoDeMinutos(ate)}: ${vezes === 1 ? '1 aviso' : `cerca de ${vezes} avisos`} por dia. O horário dos avisos se muda em Ajustes.`;
+      };
+
       const previa = () => {
         const d = ler();
         const saida = form.querySelector('[data-previa]');
         form.querySelector('[data-com-horario]').hidden = semHorario();
         form.querySelector('[data-sem-horario]').hidden = !semHorario();
+        mostrarIntervalo();
         if (!d.dias.length) {
           saida.textContent = 'Escolha pelo menos um dia.';
           return;
         }
-        const faixa = d.horaInicio ? `das ${d.horaInicio} às ${d.horaFim || '…'}` : 'sem horário';
+        const faixa = d.horaInicio ? `das ${d.horaInicio} às ${d.horaFim || '…'}` : d.lembrarACadaMinutos ? `sem horário, aviso a cada ${R.textoIntervalo(d.lembrarACadaMinutos)}` : 'sem horário';
         const regra = `${R.textoDias(d.dias)}, ${faixa}`;
         if (editando) {
           saida.textContent = habito || daApi
@@ -236,6 +255,11 @@ export function abrirFormHabito({ serie = null, sugestao = null } = {}) {
         previa();
       });
       form.addEventListener('click', async (e) => {
+        const intervalo = e.target.closest('button[data-intervalo]');
+        if (intervalo) {
+          form.lembrarACadaMinutos.value = intervalo.dataset.intervalo;
+          form.lembrarACadaMinutos.dispatchEvent(new Event('input', { bubbles: true }));
+        }
         const atalho = e.target.closest('[data-dias]');
         if (atalho) {
           const alvo = atalho.dataset.dias.split(',').map(Number);
@@ -271,10 +295,13 @@ export function abrirFormHabito({ serie = null, sugestao = null } = {}) {
           if (!d.horaInicio) erros.horaInicio = 'Escolha a hora de começar.';
           if (!d.horaFim) erros.horaFim = 'Escolha a hora de terminar.';
           else if (d.horaFim === d.horaInicio) erros.horaFim = 'O fim precisa ser diferente do início.';
+        } else if (form.avisar.checked) {
+          const n = Number(form.lembrarACadaMinutos.value);
+          if (!Number.isInteger(n) || n < INTERVALO_AVISO.min || n > INTERVALO_AVISO.max) erros.lembrarACadaMinutos = `Use de ${INTERVALO_AVISO.min} a ${INTERVALO_AVISO.max} minutos.`;
         }
         if (Object.keys(erros).length) return mostrarErros(form, erros);
         limparErros(form);
-        if (d.lembrarACadaMinutos) pedirPermissaoAvisos();
+        if (d.lembrarACadaMinutos) pedirPermissao();
         estadoEnviando(form, true);
         fechar();
         if (editando) await editarHabito(serie, d).catch(() => {});

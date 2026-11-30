@@ -1,7 +1,7 @@
 // Service worker: deixa o Pauta abrir sem internet (a moldura do app fica guardada no aparelho).
 // Estratégia "rede primeiro": com internet, sempre a versão mais nova dos arquivos; sem, a guardada.
 // As chamadas à API (outro endereço) nunca passam pelo cache: os dados vêm sempre do banco.
-const VERSAO = 'pauta-rotina-v6';
+const VERSAO = 'pauta-rotina-v7';
 const ARQUIVOS = [
   './',
   'assets/favicon.svg',
@@ -40,6 +40,7 @@ const ARQUIVOS = [
   'js/ui/comandos.js',
   'js/ui/emojis.js',
   'js/ui/fundo.js',
+  'js/ui/agua.js',
   'css/fundo.css',
   'assets/notificacao/academia.png',
   'assets/notificacao/agua.png',
@@ -50,6 +51,7 @@ const ARQUIVOS = [
   'assets/notificacao/traco/estudo.png',
   'assets/notificacao/traco/conclusao.png',
   'js/ui/lembretes.js',
+  'js/ui/notificar.js',
   'js/ui/icons.js',
   'js/ui/menu.js',
   'js/ui/modal.js',
@@ -95,5 +97,30 @@ self.addEventListener('fetch', (e) => {
         return resposta;
       })
       .catch(() => caches.match(pedido).then((r) => r || (pedido.mode === 'navigate' ? caches.match('index.html') : Response.error())))
+  );
+});
+
+// Clique numa notificação do Pauta (aviso de água, foco concluído).
+// Os botões "Bebi" e "Silenciar hoje" chegam à página aberta como mensagem; sem página aberta, abre o Pauta.
+self.addEventListener('notificationclick', (e) => {
+  const aviso = e.notification;
+  const dados = aviso.data || {};
+  aviso.close();
+  e.waitUntil(
+    (async () => {
+      const janelas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const janela = janelas.find((c) => c.url.startsWith(self.registration.scope)) || janelas[0];
+      if (janela) {
+        // os botões: "Bebi"/"Silenciar hoje" (lembrete) e "Concluído"/"Mais 5 min" (foco)
+        if (e.action && dados.habitoId) janela.postMessage({ tipo: 'pauta:lembrete', acao: e.action, habitoId: dados.habitoId });
+        if (e.action && dados.foco) janela.postMessage({ tipo: 'pauta:foco', acao: e.action });
+        if (!e.action) {
+          if (dados.abrir) janela.postMessage({ tipo: 'pauta:abrir', hash: dados.abrir });
+          await janela.focus();
+        }
+        return;
+      }
+      await self.clients.openWindow(`./${dados.abrir || '#/hoje'}`);
+    })()
   );
 });

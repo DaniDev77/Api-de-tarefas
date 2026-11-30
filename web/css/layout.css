@@ -129,6 +129,38 @@
   font-size: var(--t-meta);
   font-weight: 600;
 }
+.foco-pilula--acabou {
+  background: var(--aviso-suave);
+  box-shadow: inset 0 0 0 1px var(--aviso-borda);
+}
+.foco-pilula--acabou .foco-pilula__tempo {
+  color: var(--aviso);
+}
+.foco-pilula--acabou .foco-pilula__tempo svg {
+  animation: pilula-sino 2.4s ease-in-out infinite;
+  transform-origin: 50% 10%;
+}
+@keyframes pilula-sino {
+  0%,
+  70%,
+  100% {
+    transform: none;
+  }
+  76% {
+    transform: rotate(14deg);
+  }
+  84% {
+    transform: rotate(-12deg);
+  }
+  92% {
+    transform: rotate(6deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .foco-pilula--acabou .foco-pilula__tempo svg {
+    animation: none;
+  }
+}
 .foco-pilula__titulo {
   overflow: hidden;
   font-weight: 500;
@@ -147,7 +179,7 @@
   gap: var(--e-2);
   min-height: 32px;
   padding: 0 var(--e-1) 0 10px;
-  color: var(--tinta-3);
+  color: var(--tinta-2); /* fica direto sobre o fundo animado: um tom mais forte que o meta comum */
   font-size: var(--t-meta);
 }
 .estado-dados__ponto {

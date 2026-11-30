@@ -15,3 +15,11 @@ export const SINCRONIZAR_APOS_MS = 45_000;
 
 // Por quantas semanas um hábito novo é colocado na pauta (dá para estender depois).
 export const SEMANAS_PADRAO = 4;
+
+// Até quantos minutos depois do horário um item feito ainda conta como "no horário".
+// É a mesma regra da API (TarefaModel.ToleranciaAtrasoMinutos): se mudar lá, mude aqui.
+export const TOLERANCIA_ATRASO_MIN = 5;
+
+// Avisos dos hábitos sem horário (água): a janela do dia e o intervalo permitido em cada hábito.
+export const AVISOS_PADRAO = { das: '08:00', ate: '22:00' };
+export const INTERVALO_AVISO = { min: 5, max: 720 };

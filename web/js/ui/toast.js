@@ -118,16 +118,22 @@ function explodir(origem, tipo) {
 /**
  * @param {string} mensagem
  * @param {{ tipo?: 'sucesso'|'erro'|'info'|'progresso', duracao?: number, acao?: { rotulo: string, fn: () => void },
- *   detalhe?: string, emoji?: string, efeito?: 'faiscas'|'festa'|'chamar' }} [opcoes]
+ *   acoes?: Array<{ rotulo: string, fn: () => void }>,
+ *   detalhe?: string, emoji?: string, efeito?: 'faiscas'|'festa'|'chamar', chave?: string }} [opcoes]
  *   emoji: aparece no lugar do ícone (enfeite; o texto continua dizendo tudo)
  *   efeito: 'faiscas' = pontinhos em volta do ícone; 'festa' = confete; 'chamar' = a figura balança (lembrete)
  */
-export function toast(mensagem, { tipo = 'info', duracao, acao, detalhe, emoji, efeito } = {}) {
+export function toast(mensagem, { tipo = 'info', duracao, acao, acoes, detalhe, emoji, efeito, chave } = {}) {
   const alvo = garantirRegiao();
-  const tempo = duracao ?? (tipo === 'erro' ? 7000 : acao ? 6000 : 3200);
+  // mesma chave: o aviso novo toma o lugar do anterior (ex.: mudar a janela dos avisos várias vezes)
+  if (chave) alvo.querySelectorAll('.toast').forEach((x) => x.dataset.chave === chave && x.remove());
+  // até dois botões ("Bebi" e "Silenciar hoje"); com dois, eles vão para uma linha embaixo do texto
+  const botoes = (acoes ?? (acao ? [acao] : [])).slice(0, 2);
+  const tempo = duracao ?? (tipo === 'erro' ? 7000 : botoes.length ? 6000 : 3200);
   const el = document.createElement('div');
-  el.className = `toast toast--${tipo}${emoji ? ' toast--emoji' : ''}${efeito ? ` toast--${efeito}` : ''}`;
+  el.className = `toast toast--${tipo}${emoji ? ' toast--emoji' : ''}${efeito ? ` toast--${efeito}` : ''}${botoes.length > 1 ? ' toast--duas-acoes' : ''}`;
   el.setAttribute('role', tipo === 'erro' ? 'alert' : 'status');
+  if (chave) el.dataset.chave = chave;
   if (Number.isFinite(tempo)) el.style.setProperty('--duracao', `${tempo}ms`);
   else el.classList.add('toast--fixo');
   render(
@@ -137,7 +143,7 @@ export function toast(mensagem, { tipo = 'info', duracao, acao, detalhe, emoji, 
         <p>${mensagem}</p>
         ${detalhe ? html`<p class="toast__detalhe">${detalhe}</p>` : ''}
       </div>
-      ${acao ? html`<button type="button" class="toast__acao">${acao.rotulo}</button>` : ''}
+      ${botoes.length ? html`<div class="toast__acoes">${botoes.map((b, i) => html`<button type="button" class="toast__acao${i ? ' toast__acao--leve' : ''}" data-acao="${i}">${b.rotulo}</button>`)}</div>` : ''}
       <button type="button" class="toast__fechar" aria-label="Fechar notificação">${icone('x', { tamanho: 14 })}</button>
       <span class="toast__tempo" aria-hidden="true"></span>`
   );
@@ -185,10 +191,12 @@ export function toast(mensagem, { tipo = 'info', duracao, acao, detalhe, emoji, 
   el.addEventListener('focusin', pausar);
   el.addEventListener('focusout', retomar);
   el.querySelector('.toast__fechar').addEventListener('click', () => fechar());
-  el.querySelector('.toast__acao')?.addEventListener('click', () => {
-    acao.fn();
-    fechar();
-  });
+  el.querySelectorAll('.toast__acao').forEach((b) =>
+    b.addEventListener('click', () => {
+      botoes[Number(b.dataset.acao)].fn();
+      fechar();
+    })
+  );
 
   // ----- arrastar para o lado dispensa (no computador, para a direita; no celular, para os dois lados)
   let arrasto = null;

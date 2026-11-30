@@ -63,6 +63,10 @@ export const emojiFeito = () => sortear(FEITO);
 
 export const emojiDiaCompleto = () => sortear(DIA_COMPLETO);
 
-// frases variadas para o aviso de um lembrete
+/** O hábito é de beber água? (o aviso fala em "copo" e o botão vira "Bebi") */
+export const ehAgua = (titulo) => grupoDe(titulo) === GRUPOS[0];
+
+// frases variadas para o aviso de um lembrete (água tem as suas)
 const CHAMADAS = ['Que tal agora?', 'Só um minutinho para isso.', 'Lembrete da sua rotina.', 'Bora manter a sequência?', 'Hora de uma pausa para isso.'];
-export const chamadaLembrete = () => sortear(CHAMADAS);
+const CHAMADAS_AGUA = ['Hora de um copo d’água.', 'Um gole agora mantém o ritmo.', 'Pausa rápida: um copo d’água.', 'Seu corpo agradece um copo d’água.', 'Bora se hidratar?'];
+export const chamadaLembrete = (agua = false) => sortear(agua ? CHAMADAS_AGUA : CHAMADAS);

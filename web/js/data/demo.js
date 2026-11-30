@@ -9,7 +9,7 @@ import { normalizarUsuario, normalizarCategoria, normalizarTarefa, normalizarHab
 import { ApiError } from './http.js';
 import { minutosDeTexto, DIAS_UTEIS, TODOS_OS_DIAS, ocorreEm, horarioEm } from '../domain/rotina.js';
 
-const CHAVE = 'demo:rotina:v3';
+const CHAVE = 'demo:rotina:v4';
 const espera = () => new Promise((r) => setTimeout(r, 90 + Math.random() * 120));
 
 /** Gerador pseudoaleatório com semente (mulberry32): o mesmo número sempre gera a mesma sequência. */
@@ -47,6 +47,41 @@ const AVULSOS = [
 ];
 
 const HISTORICO_DIAS = 119; // 17 semanas: o mapa de constância do Progresso abre cheio
+
+/**
+ * Quando um item feito da demonstração foi realizado: quase sempre perto do horário,
+ * às vezes depois do fim (vira "feito com atraso"). Lembretes: em algum momento do dia.
+ */
+function marcarRealizada(t, rnd, agora) {
+  const inicio = lerData(t.dataInicio) ?? lerData(t.dataLimite);
+  const fim = lerData(t.dataLimite);
+  const lembrete = t.dataInicio && inicio.getHours() === 0 && inicio.getMinutes() === 0 && fim.getHours() === 23;
+  let feito;
+  if (lembrete) feito = new Date(inicio.getTime() + (8 * 60 + rnd() * 12 * 60) * 60_000);
+  else if (rnd() < 0.14) feito = new Date(fim.getTime() + (10 + rnd() * 100) * 60_000); // com atraso
+  else feito = new Date(inicio.getTime() + (rnd() * 25 - 10) * 60_000);
+  if (feito > agora) feito = new Date(agora.getTime() - 60_000);
+  const duracao = lembrete ? 0 : Math.max(5, Math.round((fim - inicio) / 60_000)) * 60_000;
+  const concluida = new Date(Math.min(feito.getTime() + duracao, agora.getTime()));
+  t.iniciadaEm = paraApi(feito);
+  t.concluidaEm = paraApi(concluida);
+}
+
+/** Igual ao TarefaModel.RegistrarRealizacao da API: os horários acompanham o status. */
+function registrarRealizacao(item, statusAnterior, informada) {
+  const agora = paraApi(new Date());
+  if (item.status === 2) {
+    item.iniciadaEm = informada.iniciadaEm ?? item.iniciadaEm ?? agora;
+    item.concluidaEm = null;
+  } else if (item.status === 3) {
+    item.concluidaEm = informada.concluidaEm ?? (statusAnterior === 3 ? item.concluidaEm : null) ?? agora;
+    item.iniciadaEm = informada.iniciadaEm ?? item.iniciadaEm ?? item.concluidaEm;
+    if (item.iniciadaEm > item.concluidaEm) item.iniciadaEm = item.concluidaEm; // texto ISO: comparar como texto vale
+  } else {
+    item.iniciadaEm = null;
+    item.concluidaEm = null;
+  }
+}
 
 /** Tarefa de um hábito num dia (o mesmo que a API grava no POST /Habito/gerar). */
 function tarefaDoHabito(h, dia, id) {
@@ -116,6 +151,7 @@ function semente() {
         // hoje: o que já passou está quase todo feito
         t.status = rnd() < 0.92 ? 3 : 1;
       }
+      if (t.status === 3) marcarRealizada(t, sorteio((dia + 1000) * 173 + i * 29), agora);
       tarefas.push(t);
     });
   }
@@ -134,7 +170,10 @@ function semente() {
       usuarioId: 1,
       categoriaId: area,
       habitoId: null,
+      iniciadaEm: null,
+      concluidaEm: null,
     });
+    if (dia < 0) marcarRealizada(tarefas.at(-1), sorteio(dia * 31 + area), agora);
   });
   return { usuarios, categorias, habitos, tarefas, seq: { usuarios: 1, categorias: categorias.length, habitos: habitos.length, tarefas: id } };
 }
@@ -165,7 +204,7 @@ function validarHabito(h) {
   if (Object.keys(campos).length) throw erroValidacao(campos);
 }
 
-function recurso(nome, normalizar, limpar, { validar, aoAtualizar } = {}) {
+function recurso(nome, normalizar, limpar, { validar, aoAtualizar, regras } = {}) {
   return {
     listar: async () => {
       await espera();
@@ -179,6 +218,7 @@ function recurso(nome, normalizar, limpar, { validar, aoAtualizar } = {}) {
       db.seq[nome] += 1;
       const item = { id: db.seq[nome], ...limpo };
       if (nome === 'tarefas' || nome === 'habitos') item.dataCriacao = paraApi(new Date());
+      regras?.(item, null, limpo);
       db[nome].push(item);
       gravar(CHAVE, db);
       return normalizar(item);
@@ -190,7 +230,14 @@ function recurso(nome, normalizar, limpar, { validar, aoAtualizar } = {}) {
       if (!item) throw new ApiError('Esse registro já foi excluído. Atualize os dados.', { status: 500, tipo: 'servidor' });
       const limpo = limpar(dados);
       validar?.(limpo);
+      const antes = { ...item };
       Object.assign(item, limpo);
+      if (regras) {
+        // as regras partem do que estava gravado; o que veio do site entra como "informado"
+        item.iniciadaEm = antes.iniciadaEm ?? null;
+        item.concluidaEm = antes.concluidaEm ?? null;
+        regras(item, antes.status, limpo);
+      }
       aoAtualizar?.(db, item);
       gravar(CHAVE, db);
       return normalizar(item);
@@ -275,7 +322,9 @@ export function criarFonteDemo() {
       usuarioId: Number(d.usuarioId),
       categoriaId: Number(d.categoriaId),
       habitoId: d.habitoId ?? null,
-    })),
+      iniciadaEm: d.iniciadaEm ? paraApi(d.iniciadaEm) : null,
+      concluidaEm: d.concluidaEm ? paraApi(d.concluidaEm) : null,
+    }), { regras: (item, anterior, informada) => registrarRealizacao(item, anterior, informada) }),
     habitos: {
       ...recurso(
         'habitos',

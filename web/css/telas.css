@@ -608,6 +608,10 @@
   color: var(--tinta-3);
   font-size: var(--t-meta);
 }
+.agora__rotulo--chama {
+  color: var(--aviso);
+  font-weight: 600;
+}
 .agora__titulo {
   margin-top: 2px;
   font-size: 1.25rem;
@@ -962,6 +966,11 @@ a.lista-curta__linha:hover .lista-curta__nome {
   gap: 4px;
   min-width: 0;
 }
+.prop__nota {
+  margin-top: 4px;
+  color: var(--tinta-2);
+  font-size: var(--t-meta);
+}
 .prop__texto {
   color: var(--tinta-2);
   font-size: var(--t-corpo);
@@ -1033,8 +1042,28 @@ select.entrada--compacta {
   gap: var(--e-3);
   margin-top: var(--e-3);
 }
-.form-habito__lembrete .campo {
-  max-width: 220px;
+.intervalo {
+  display: grid;
+  gap: var(--e-3);
+  padding: var(--e-3) var(--e-4);
+  border-radius: var(--r-campo);
+  background: var(--painel);
+}
+.intervalo[hidden] {
+  display: none;
+}
+.intervalo__linha {
+  display: flex;
+  align-items: center;
+  gap: var(--e-2);
+}
+.intervalo__numero {
+  width: 96px;
+  font-variant-numeric: tabular-nums;
+}
+.intervalo__unidade {
+  color: var(--tinta-2);
+  font-size: var(--t-corpo);
 }
 .form-habito__horas[hidden],
 .form-habito__lembrete[hidden] {
@@ -1479,8 +1508,64 @@ select.entrada--compacta {
 .foco--pausado .foco__tempo {
   color: var(--tinta-3);
 }
-.foco--terminou .foco__progresso {
-  stroke: var(--acento);
+.foco__pergunta {
+  font-size: var(--t-item);
+  font-weight: 600;
+}
+/* o tempo acabou: o anel fica cheio e respira na cor da área, chamando a pessoa para decidir */
+.foco--acabou .foco__anel {
+  animation: foco-chama 2.4s ease-in-out infinite;
+}
+.foco--acabou .foco__tempo {
+  color: var(--tinta-3);
+}
+@keyframes foco-chama {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 0 transparent);
+  }
+  50% {
+    filter: drop-shadow(0 0 12px color-mix(in srgb, var(--t) 60%, transparent));
+  }
+}
+/* mais tempo: atalhos (+5, +10…) e um valor livre */
+.foco__mais {
+  display: grid;
+  justify-items: center;
+  gap: var(--e-3);
+  width: min(100%, 460px);
+  margin-top: var(--e-2);
+  padding-top: var(--e-4);
+  border-top: 1px solid var(--linha);
+}
+.foco__mais-rotulo {
+  color: var(--tinta-2);
+  font-size: var(--t-corpo);
+}
+.foco__mais-opcoes {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--e-2);
+}
+.foco__outro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--e-2);
+  color: var(--tinta-2);
+  font-size: var(--t-corpo);
+}
+.foco__outro-numero {
+  width: 76px;
+  text-align: center;
+}
+.foco__outro .campo__erro {
+  flex-basis: 100%;
+}
+.foco__parar .botao-texto {
+  color: var(--tinta-2);
 }
 .foco__acoes {
   display: flex;
@@ -1503,6 +1588,12 @@ select.entrada--compacta {
 }
 .foco__escolha {
   max-width: 560px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .foco--acabou .foco__anel {
+    animation: none;
+    filter: drop-shadow(0 0 10px color-mix(in srgb, var(--t) 50%, transparent));
+  }
 }
 @media (max-width: 640px) {
   .foco__relogio {
@@ -1735,4 +1826,23 @@ select.entrada--compacta {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--e-2) var(--e-3);
+}
+
+/* Ajustes > Lembretes: a janela dos avisos */
+.ajuste__janela {
+  grid-template-columns: repeat(2, minmax(0, 160px));
+}
+
+/* "com atraso de 1 h": o item foi feito depois do horário */
+.tag-atraso {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border: 1px solid var(--aviso-borda);
+  border-radius: var(--r-pilula);
+  background: var(--aviso-suave);
+  color: var(--aviso);
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
 }

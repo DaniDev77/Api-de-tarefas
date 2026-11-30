@@ -37,6 +37,9 @@ export const normalizarTarefa = (t) => {
     usuarioId: Number(t.usuarioId),
     categoriaId: Number(t.categoriaId),
     habitoId: t.habitoId == null ? null : Number(t.habitoId),
+    // quando começou (início do foco) e quando foi concluída; vazias numa API antiga
+    iniciadaEm: lerData(t.iniciadaEm),
+    concluidaEm: lerData(t.concluidaEm),
   };
 };
 
@@ -77,6 +80,8 @@ const corpoTarefa = (d, id = 0) => ({
   usuarioId: Number(d.usuarioId),
   categoriaId: Number(d.categoriaId),
   habitoId: d.habitoId ?? null,
+  iniciadaEm: d.iniciadaEm ? paraApi(d.iniciadaEm) : null,
+  concluidaEm: d.concluidaEm ? paraApi(d.concluidaEm) : null,
 });
 const corpoHabito = (d, id = 0) => {
   const lembrete = !d.horaInicio;

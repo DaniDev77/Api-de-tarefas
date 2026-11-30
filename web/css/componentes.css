@@ -334,6 +334,61 @@ input[type='date'].entrada {
   outline: 2px solid var(--acento);
   outline-offset: 2px;
 }
+.chip--p {
+  height: 30px;
+  min-width: 0;
+  padding: 0 10px;
+  font-size: var(--t-meta);
+}
+/* interruptor (liga e desliga): um checkbox de verdade por baixo, com role="switch" */
+.interruptor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  color: var(--tinta);
+  font-size: var(--t-corpo);
+  font-weight: 500;
+  cursor: pointer;
+}
+.interruptor input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.interruptor__trilho {
+  position: relative;
+  width: 36px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: var(--r-pilula);
+  background: var(--tinta-3);
+  transition: background-color var(--rapido);
+}
+.interruptor__trilho::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  transition: transform var(--medio) var(--curva-mola);
+}
+.interruptor input:checked + .interruptor__trilho {
+  background: var(--acento);
+}
+.interruptor input:checked + .interruptor__trilho::after {
+  transform: translateX(14px);
+}
+.interruptor input:focus-visible + .interruptor__trilho {
+  outline: 2px solid var(--acento);
+  outline-offset: 2px;
+}
 .chip--leve {
   height: 28px;
   min-width: 0;
@@ -823,6 +878,30 @@ input[type='date'].entrada {
   font-size: var(--t-meta);
   font-weight: 400;
   overflow-wrap: anywhere;
+}
+.toast__acoes {
+  display: flex;
+  align-self: center;
+  gap: 2px;
+}
+/* dois botões ("Bebi" e "Silenciar hoje"): vão para uma linha embaixo do texto */
+.toast--duas-acoes {
+  flex-wrap: wrap;
+}
+.toast--duas-acoes .toast__texto {
+  flex-basis: calc(100% - 34px - 28px - 2 * var(--e-3));
+}
+.toast--duas-acoes .toast__acoes {
+  order: 5;
+  flex-basis: 100%;
+  margin: -4px 0 0 calc(22px + var(--e-3) - 10px);
+}
+.toast--duas-acoes.toast--emoji .toast__acoes {
+  margin-left: calc(26px + var(--e-3) - 10px);
+}
+.toast--duas-acoes .toast__acao--leve {
+  color: color-mix(in srgb, var(--toast-texto) 80%, transparent);
+  font-weight: 500;
 }
 .toast__acao {
   align-self: center;

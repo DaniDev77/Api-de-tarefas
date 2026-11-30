@@ -93,4 +93,27 @@ ok('resumo: na hora entre início e fim', rd.naHora?.id === 205 && rd.atrasados.
 rd = R.resumoDia(dia21, new Date(2026, 9, 21, 19, 45));
 ok('resumo: depois do fim, passou do horário', rd.atrasados.length === 1 && rd.atrasados[0].id === 205);
 ok('fim sugerido e intervalo', R.fimSugerido('22:30', 'Ler 20 min') === '22:50' && R.fimSugerido('18:00', 'Academia') === '18:30' && R.intervaloEntre(['09:00', '12:00', '15:00', '18:00']) === 180);
+
+// ------------------------------------------------------------ realizado e atraso
+// marcada às 13:00 (avulso: o horário é o fim), foco começou às 14:00 -> feito às 14:00, 60 min de atraso
+const feitoAs = (extra) => ({ id: 900, status: 3, dataLimite: new Date(2026, 9, 21, 13, 0), fim: null, iniciadaEm: null, concluidaEm: null, ...extra });
+ok('realizada = início do foco', +R.realizadaEm(feitoAs({ iniciadaEm: new Date(2026, 9, 21, 14, 0), concluidaEm: new Date(2026, 9, 21, 14, 25) })) === +new Date(2026, 9, 21, 14, 0));
+ok('sem foco, realizada = conclusão', +R.realizadaEm(feitoAs({ concluidaEm: new Date(2026, 9, 21, 13, 40) })) === +new Date(2026, 9, 21, 13, 40));
+ok('não feita: sem realizada e sem atraso', R.realizadaEm(feitoAs({ status: 1, iniciadaEm: new Date() })) === null && R.minutosDeAtraso(feitoAs({ status: 2, iniciadaEm: new Date(2026, 9, 21, 15) })) === null);
+ok('feito 1 h depois: 60 min de atraso', R.minutosDeAtraso(feitoAs({ iniciadaEm: new Date(2026, 9, 21, 14, 0), concluidaEm: new Date(2026, 9, 21, 14, 25) })) === 60);
+ok('tolerância de 5 min: no horário', R.minutosDeAtraso(feitoAs({ concluidaEm: new Date(2026, 9, 21, 13, 5) })) === 0 && R.minutosDeAtraso(feitoAs({ concluidaEm: new Date(2026, 9, 21, 13, 6) })) === 6);
+ok('hábito com início e fim: conta a partir do fim', R.minutosDeAtraso(feitoAs({ dataLimite: new Date(2026, 9, 21, 13, 0), fim: new Date(2026, 9, 21, 13, 30), iniciadaEm: new Date(2026, 9, 21, 13, 20) })) === 0
+  && R.minutosDeAtraso(feitoAs({ dataLimite: new Date(2026, 9, 21, 13, 0), fim: new Date(2026, 9, 21, 13, 30), iniciadaEm: new Date(2026, 9, 21, 14, 0) })) === 30);
+ok('API antiga (sem os horários): sem tag', R.minutosDeAtraso(feitoAs({})) === null);
+ok('texto do atraso', R.textoAtraso(60) === '1 h' && R.textoAtraso(95) === '1 h 35 min' && R.textoAtraso(1440) === '1 dia' && R.textoAtraso(3000) === '2 dias', [60, 95, 1440, 3000].map(R.textoAtraso).join(' | '));
+
+// ------------------------------------------------------------ aviso a cada N minutos na frase
+r = f('beber água a cada 40 min');
+ok('água a cada 40 min', r.titulo === 'Beber água' && r.intervalo === 40 && r.horarios.length === 0 && r.dias?.length === 7, JSON.stringify(r));
+r = f('Beber água de hora em hora');
+ok('de hora em hora', r.titulo === 'Beber água' && r.intervalo === 60, JSON.stringify(r));
+r = f('alongar a cada 1h30');
+ok('a cada 1h30', r.titulo === 'Alongar' && r.intervalo === 90, JSON.stringify(r));
+r = f('beber água a cada meia hora seg a sex');
+ok('meia hora em dias úteis', r.intervalo === 30 && r.dias?.join() === '1,2,3,4,5', JSON.stringify(r));
 console.log(falhas ? `\n${falhas} FALHA(S)` : '\nTudo certo');

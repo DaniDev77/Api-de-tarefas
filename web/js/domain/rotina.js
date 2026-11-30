@@ -10,6 +10,7 @@
 // Em todas as telas: tarefa.dataLimite = quando o item está na pauta (início); tarefa.fim = término.
 import { normalizar, inicioDoDia, somarDias, diferencaDias, diaMes, diaSemanaCurto } from '../core/format.js';
 import { STATUS, estaAberta, estaFeita, foiPulada } from './enums.js';
+import { TOLERANCIA_ATRASO_MIN } from '../config.js';
 
 const p2 = (n) => String(n).padStart(2, '0'); // taste-skill-ignore: dígitos de data e hora
 
@@ -57,6 +58,32 @@ export const fimDe = (t) => t.fim ?? t.dataLimite;
 export const ehLembrete = (t) => Boolean(t.fim) && minutosDoDia(t.dataLimite) === 0 && minutosDoDia(t.fim) === 23 * 60 + 59;
 /** Passou do horário: terminou e não foi marcado. Lembrete só "passa" quando o dia acaba. */
 export const passouDoHorario = (t, agora = new Date()) => fimDe(t) < agora;
+
+// ------------------------------------------------------------------ quando foi feito (e se foi com atraso)
+
+/** Quando o item feito foi realizado: o início do foco ou, sem foco, a hora em que foi marcado. */
+export const realizadaEm = (t) => (estaFeita(t) ? t.iniciadaEm ?? t.concluidaEm ?? null : null);
+
+/**
+ * Quantos minutos depois do horário o item feito foi realizado (a mesma regra do TarefaModel.MinutosDeAtraso
+ * da API): conta de quando começou até o fim do horário (ou o próprio horário, nos avulsos).
+ * 0 = no horário (até a tolerância); null = não está feito ou não tem o registro.
+ */
+export function minutosDeAtraso(t, tolerancia = TOLERANCIA_ATRASO_MIN) {
+  const r = realizadaEm(t);
+  if (!r) return null;
+  const m = Math.floor((r - fimDe(t)) / 60000);
+  return m > tolerancia ? m : 0;
+}
+
+/** 75 -> "1 h 15 min"; 1500 -> "1 dia"; 3000 -> "2 dias" */
+export function textoAtraso(min) {
+  if (min >= 1440) {
+    const d = Math.floor(min / 1440);
+    return `${d} ${d === 1 ? 'dia' : 'dias'}`;
+  }
+  return textoIntervalo(min);
+}
 
 /** 90 -> "1 h 30 min", 120 -> "2 h", 45 -> "45 min" */
 export function textoIntervalo(min) {

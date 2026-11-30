@@ -11,15 +11,16 @@ import { saudacao, dataCompleta, capitalizar, hora, somarDias, inicioDoDia, diaM
 import { ler } from '../core/storage.js';
 import { STATUS, estaAberta, estaFeita, foiPulada, tomArea } from '../domain/enums.js';
 import * as R from '../domain/rotina.js';
-import { store, perfilAtual, mudarStatus, adiarItem, excluirTarefa, encerrarFoco, restanteFoco } from '../state.js';
+import { store, perfilAtual, mudarStatus, adiarItem, excluirTarefa, encerrarFoco, restanteFoco, focoAcabou } from '../state.js';
 import { icone } from '../ui/icons.js';
 import { anel, ponto, contagem, textoSequencia } from '../ui/pecas.js';
 import { abrirMenu } from '../ui/menu.js';
 import { ligarSegurar } from '../ui/segurar.js';
 import { toast } from '../ui/toast.js';
-import { emojiDiaCompleto } from '../ui/emojis.js';
+import { emojiDiaCompleto, ehAgua } from '../ui/emojis.js';
 import { pulsarFundo, festejarFundo } from '../ui/fundo.js';
 import { abrirDetalhesItem } from '../forms/item-form.js';
+import { textoAvisoDoItem, silenciadoHoje, silenciarHoje, registrarLembrete } from '../ui/lembretes.js';
 import { relogio } from './foco.js';
 import { adicaoRapida } from './adicao.js';
 import { boasVindas, precisaBoasVindas } from './boas-vindas.js';
@@ -139,14 +140,19 @@ function linhaItem(t, indice, ehHoje, agora, s) {
   const meta = [];
   meta.push(html`<span class="area-nome">${ponto(t.categoriaId)}${categoria?.nome ?? 'Sem área'}</span>`);
   if (pos.de > 1) meta.push(html`<span>${pos.n} de ${pos.de}</span>`);
-  if (t.fim && !lembrete) meta.push(html`<span>até ${R.horaTexto(t.fim)}</span>`);
-  if (lembrete && serie?.habito?.lembrarACadaMinutos) meta.push(html`<span>aviso a cada ${R.textoIntervalo(serie.habito.lembrarACadaMinutos)}</span>`);
+  // feito: quando foi realizado (o início do foco) e, se foi depois do horário, a tag de atraso
+  const realizado = feito ? R.realizadaEm(t) : null;
+  const atraso = feito ? R.minutosDeAtraso(t) : null;
+  if (realizado) meta.push(html`<span>feito às ${R.horaTexto(realizado)}</span>`);
+  if (atraso > 0) meta.push(html`<span class="tag-atraso">com atraso de ${R.textoAtraso(atraso)}</span>`);
+  if (t.fim && !lembrete && !feito) meta.push(html`<span>até ${R.horaTexto(t.fim)}</span>`);
+  if (lembrete && serie?.habito?.lembrarACadaMinutos) meta.push(html`<span>${textoAvisoDoItem(serie.habito, t, agora)}</span>`);
   if (estado === 'previsto') meta.push(html`<span class="item__estado">previsto</span>`);
   else if (estado === 'andamento') meta.push(html`<span class="item__estado">fazendo agora</span>`);
   else if (estado === 'atrasado') meta.push(html`<span class="item__estado item__estado--aviso">passou do horário</span>`);
   else if (estado === 'perdido') meta.push(html`<span class="item__estado">não marcado</span>`);
   else if (estado === 'pulado') meta.push(html`<span class="item__estado">pulado</span>`);
-  else if (serie?.recorrente) {
+  else if (serie?.recorrente && !(atraso > 0)) {
     const { atual } = R.sequencias(serie, R.chaveDia(agora));
     if (atual >= 2) meta.push(html`<span>${textoSequencia(atual, serie.unidade)}</span>`);
   }
@@ -235,13 +241,23 @@ function painelAgora(r, itens, ehHoje, agora, s, dia) {
   if (r.andamento) {
     const t = r.andamento;
     const comFoco = f?.tarefaId === t.id;
-    corpo = html`<p class="agora__rotulo">Fazendo agora</p>
-      <p class="agora__titulo">${t.titulo}</p>
-      <p class="agora__meta">${comFoco ? html`Foco: <span data-relogio-foco>${relogio(restanteFoco(f))}</span> restantes${f.pausado ? ' (pausado)' : ''}` : `Desde as ${R.horaTexto(t.dataLimite)}`}</p>
-      <div class="agora__acoes">
-        <a class="botao botao--primario botao--p" href="#/foco?tarefa=${t.id}">${icone('timer', { tamanho: 16 })}${comFoco ? 'Abrir o foco' : 'Começar foco'}</a>
-        <button type="button" class="botao botao--secundario botao--p" data-feito="${t.id}">Marcar como feito</button>
-      </div>`;
+    const comecou = R.horaTexto(t.iniciadaEm ?? new Date(f?.iniciadoEm ?? t.dataLimite));
+    // o tempo do foco acabou: o Pauta espera a pessoa ("Concluído" ou mais tempo, na tela do foco)
+    corpo = comFoco && focoAcabou(f)
+      ? html`<p class="agora__rotulo agora__rotulo--chama">O tempo do foco acabou</p>
+        <p class="agora__titulo">${t.titulo}</p>
+        <p class="agora__meta">Começou às ${comecou}. Terminou?</p>
+        <div class="agora__acoes">
+          <button type="button" class="botao botao--primario botao--p" data-feito="${t.id}">${icone('check', { tamanho: 16 })}Concluído</button>
+          <a class="botao botao--secundario botao--p" href="#/foco?tarefa=${t.id}">${icone('timer', { tamanho: 16 })}Mais tempo</a>
+        </div>`
+      : html`<p class="agora__rotulo">Fazendo agora</p>
+        <p class="agora__titulo">${t.titulo}</p>
+        <p class="agora__meta">${comFoco ? html`Foco: <span data-relogio-foco>${relogio(restanteFoco(f))}</span> restantes${f.pausado ? ' (pausado)' : ''} · começou às ${comecou}` : `Começou às ${comecou}`}</p>
+        <div class="agora__acoes">
+          <a class="botao botao--primario botao--p" href="#/foco?tarefa=${t.id}">${icone('timer', { tamanho: 16 })}${comFoco ? 'Abrir o foco' : 'Começar foco'}</a>
+          <button type="button" class="botao botao--secundario botao--p" data-feito="${t.id}">Marcar como feito</button>
+        </div>`;
   } else if (r.naHora) {
     const t = r.naHora;
     corpo = html`<p class="agora__rotulo">Na hora</p>
@@ -456,7 +472,21 @@ export default {
     function menuItem(ancora, t) {
       const aberto = estaAberta(t);
       const lembrete = R.ehLembrete(t);
+      // lembrete com aviso, hoje: "Bebi agora" (anota e empurra o próximo aviso) e silenciar o dia
+      const s = store.get();
+      const habito = lembrete && t.habitoId ? s.habitos.find((h) => h.id === t.habitoId && h.lembrarACadaMinutos) : null;
+      const deHoje = R.chaveDia(t.dataLimite) === R.chaveDia(new Date());
+      const avisos = habito && deHoje && !foiPulada(t)
+        ? [
+            { rotulo: ehAgua(habito.titulo) ? 'Bebi agora' : 'Fiz agora', icone: 'check', acao: () => registrarLembrete(habito.id).catch(() => {}) },
+            silenciadoHoje(habito.id)
+              ? { rotulo: 'Voltar a avisar hoje', icone: 'bell', acao: () => silenciarHoje(habito.id, false) }
+              : { rotulo: 'Silenciar avisos de hoje', icone: 'bell', acao: () => silenciarHoje(habito.id, true) },
+            { separador: true },
+          ]
+        : [];
       abrirMenu(ancora, [
+        ...avisos,
         ...(aberto ? [{ rotulo: 'Começar foco', icone: 'timer', acao: () => navegar('foco', { tarefa: t.id }) }] : []),
         ...(aberto
           ? [
@@ -480,6 +510,9 @@ export default {
 
     // o "agora" anda: redesenha a cada minuto (a linha do Ritmo e o "passou do horário")
     const relogioMinuto = setInterval(() => desenhar(store.get()), 60_000);
+    // um aviso saiu, foi silenciado ou anotado: o "próximo às" muda
+    const aoMudarLembretes = () => desenhar(store.get());
+    document.addEventListener('pauta:lembretes', aoMudarLembretes);
 
     return {
       aceitaQuery: true,
@@ -511,6 +544,7 @@ export default {
       },
       destruir() {
         clearInterval(relogioMinuto);
+        document.removeEventListener('pauta:lembretes', aoMudarLembretes);
         desligarSegurar();
         adicao.destruir();
         boasVindas.sair();

@@ -1,11 +1,12 @@
 // Lê a frase da adição rápida e separa o que é título do que é agenda.
 //   "Academia 18h30 seg qua sex"      -> Academia · 18:30 · seg, qua e sex
 //   "Beber água 4x ao dia"             -> Beber água · 09:00, 12:00, 15:00, 18:00 · todo dia
+//   "Beber água a cada 40 min"         -> Beber água · sem horário, aviso a cada 40 min · todo dia
 //   "Ler 20 min às 22h todo dia"       -> Ler 20 min · 22:00 · todo dia
 //   "Dentista amanhã 14h #saúde"       -> Dentista · amanhã 14:00 · área Saúde
 // Tudo é feito sobre uma cópia sem acentos; os trechos reconhecidos são recortados do texto original.
 import { normalizar, somarDias, inicioDoDia } from '../core/format.js';
-import { TODOS_OS_DIAS, DIAS_UTEIS, FIM_DE_SEMANA, textoDeMinutos, adivinharArea } from './rotina.js';
+import { TODOS_OS_DIAS, DIAS_UTEIS, FIM_DE_SEMANA, textoDeMinutos, textoIntervalo, adivinharArea } from './rotina.js';
 
 const DIA_POR_NOME = {
   dom: 0, domingo: 0,
@@ -30,7 +31,8 @@ export function espalharHorarios(n) {
 /**
  * @param {string} texto
  * @param {{ categorias?: Array<{id:number,nome:string}>, agora?: Date }} [ctx]
- * @returns {{ titulo: string, horarios: string[], dias: number[]|null, data: Date|null, semanas: number|null, categoriaId: number|null, areaExplicita: boolean, reconhecidos: Array<{tipo:string, texto:string}> }}
+ * @returns {{ titulo: string, horarios: string[], dias: number[]|null, data: Date|null, semanas: number|null, intervalo: number|null, categoriaId: number|null, areaExplicita: boolean, reconhecidos: Array<{tipo:string, texto:string}> }}
+ *   intervalo: "a cada 40 min" -> 40 (vira um hábito sem horário, com aviso nesse intervalo)
  */
 export function lerFrase(texto, { categorias = [], agora = new Date() } = {}) {
   const original = String(texto ?? '').normalize('NFC');
@@ -58,6 +60,7 @@ export function lerFrase(texto, { categorias = [], agora = new Date() } = {}) {
   let data = null;
   let semanas = null;
   let vezes = null;
+  let intervalo = null;
   const horarios = [];
   let categoriaId = null;
 
@@ -80,6 +83,19 @@ export function lerFrase(texto, { categorias = [], agora = new Date() } = {}) {
     semanas = 4;
     reconhecidos.push({ tipo: 'semanas', texto: 'por 4 semanas' });
   });
+
+  // de quanto em quanto tempo: "a cada 40 min", "a cada 1h30", "a cada 2 horas", "de 20 em 20 minutos",
+  // "a cada meia hora", "de hora em hora" (lido antes dos horários: "a cada 6h" não é "às 6h")
+  const guardarIntervalo = (min) => {
+    if (!(min >= 5 && min <= 720)) return false;
+    intervalo = Math.round(min);
+    reconhecidos.push({ tipo: 'intervalo', texto: `a cada ${textoIntervalo(intervalo)}` });
+  };
+  usar(/\ba\s+cada\s+meia\s+hora\b/g, () => guardarIntervalo(30));
+  usar(/\bde\s+hora\s+em\s+hora\b|\ba\s+cada\s+hora\b/g, () => guardarIntervalo(60));
+  usar(/\ba\s+cada\s+(\d{1,2})\s*(?:h|horas?)\s*(?:e\s*)?(\d{1,2})?\s*(?:min(?:utos?)?)?\b/g, (m) => guardarIntervalo(Number(m[1]) * 60 + Number(m[2] ?? 0)));
+  usar(/\ba\s+cada\s+(\d{1,3})\s*(?:min(?:utos?)?|m)\b/g, (m) => guardarIntervalo(Number(m[1])));
+  usar(/\bde\s+(\d{1,3})\s+em\s+\1\s*(min(?:utos?)?|h|horas?)\b/g, (m) => guardarIntervalo(m[2].startsWith('h') ? Number(m[1]) * 60 : Number(m[1])));
 
   // vezes ao dia
   usar(/\b(\d{1,2})\s?(?:x|vezes)\s+(?:ao|por)\s+dia\b/g, (m) => {
@@ -147,6 +163,8 @@ export function lerFrase(texto, { categorias = [], agora = new Date() } = {}) {
     reconhecidos.push({ tipo: 'vezes', texto: `${vezes}× ao dia` });
   }
   if (vezes && !dias && !data) dias = [...TODOS_OS_DIAS];
+  // um intervalo é um aviso que se repete: sem dias escolhidos, vale para todo dia
+  if (intervalo && !dias && !data) dias = [...TODOS_OS_DIAS];
 
   // o que sobrou é o título (sem conectores soltos nas pontas)
   const ordenados = cortes.sort((a, b) => a[0] - b[0]);
@@ -174,6 +192,7 @@ export function lerFrase(texto, { categorias = [], agora = new Date() } = {}) {
     dias,
     data,
     semanas,
+    intervalo,
     categoriaId,
     areaExplicita,
     reconhecidos,

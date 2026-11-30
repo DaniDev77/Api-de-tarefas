@@ -1,4 +1,6 @@
-/* Fundo vivo: manchas de cor macias que derivam devagar atrás da folha.
+/* Fundo vivo. Com WebGL, é água em movimento desenhada num <canvas> (js/ui/agua.js): .fundo--agua.
+   Sem WebGL, ficam as manchas em CSS abaixo, que já existiam.
+   Manchas: cor macia que deriva devagar atrás da folha.
    - As cores vêm das áreas e mudam com o período do dia (manhã, tarde, noite).
    - O fundo ganha força conforme o dia é cumprido (--dia, de 0 a 1) e solta uma onda quando um item é marcado.
    - Só anima transform e opacity (o navegador compõe na placa de vídeo; não redesenha a página).
@@ -34,6 +36,22 @@
   --m2: var(--tom-0);
   --m3: var(--tom-4);
   --m4: var(--acento);
+}
+
+/* a água (WebGL): ocupa a tela toda; desenhada em resolução menor, o navegador amplia (fica macia) */
+.fundo__agua {
+  position: absolute;
+  inset: 0;
+  display: none;
+  width: 100%;
+  height: 100%;
+}
+.fundo--agua .fundo__agua {
+  display: block;
+}
+.fundo--agua .fundo__camada,
+.fundo--agua .fundo__onda {
+  display: none;
 }
 
 /* a camada acompanha o ponteiro bem de leve (profundidade) e clareia conforme o dia é cumprido */

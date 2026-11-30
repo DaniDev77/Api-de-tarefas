@@ -17,6 +17,14 @@ const STATUS_EDITAVEIS = [
   { valor: STATUS.CANCELADA, rotulo: 'Pulado' },
 ];
 
+/** "No horário." / "Com 1 h de atraso." e, se houve foco, "Foco das 14:00 às 14:25." */
+function notaRealizado(t) {
+  const atraso = R.minutosDeAtraso(t);
+  const partes = [atraso > 0 ? `Com ${R.textoAtraso(atraso)} de atraso.` : atraso === 0 ? 'No horário.' : ''];
+  if (t.iniciadaEm && t.concluidaEm && t.concluidaEm - t.iniciadaEm >= 60_000) partes.push(`Foco das ${R.horaTexto(t.iniciadaEm)} às ${R.horaTexto(t.concluidaEm)}.`);
+  return partes.filter(Boolean).join(' ');
+}
+
 /** Linha de propriedade: rótulo à esquerda, valor à direita. */
 export const prop = ({ nome, rotulo, controle, grupo = false }) => html`<div class="prop" data-campo="${nome}">
   ${grupo ? html`<span class="prop__rotulo" id="rot-${nome}">${rotulo}</span>` : html`<label class="prop__rotulo" for="f-${nome}">${rotulo}</label>`}
@@ -80,6 +88,14 @@ export function abrirDetalhesItem(tarefa) {
             )}
           </div>`,
         })}
+        ${tarefa.status === STATUS.CONCLUIDA
+          ? prop({
+              nome: 'realizado',
+              rotulo: 'Feito às',
+              controle: html`<input id="f-realizado" name="realizado" type="time" class="entrada entrada--compacta" value="${R.realizadaEm(tarefa) ? R.horaTexto(R.realizadaEm(tarefa)) : ''}">
+                <p class="prop__nota">${notaRealizado(tarefa)}${tarefa.iniciadaEm || tarefa.concluidaEm ? '' : ' Sem registro de quando foi feito.'}</p>`,
+            })
+          : ''}
         ${prop({
           nome: 'dia',
           rotulo: 'Dia',
@@ -153,16 +169,27 @@ export function abrirDetalhesItem(tarefa) {
         if (!dia) erros.dia = 'Escolha um dia.';
         if (minutos === null) erros.horario = 'Escolha um horário.';
         if (Object.keys(erros).length) return mostrarErros(form, erros);
+        const status = Number(fd.get('status'));
+        const dados = {
+          titulo,
+          descricao: String(fd.get('descricao') ?? ''),
+          status,
+          categoriaId: Number(fd.get('categoriaId')),
+          dataLimite: new Date(dia.getFullYear(), dia.getMonth(), dia.getDate(), Math.floor(minutos / 60), minutos % 60),
+        };
+        // corrigiu a hora em que foi feito (ex.: fez no horário, mas marcou depois)
+        const realizado = R.minutosDeTexto(String(fd.get('realizado') ?? ''));
+        const antes = R.realizadaEm(tarefa);
+        if (status === STATUS.CONCLUIDA && realizado !== null && (!antes || R.horaTexto(antes) !== R.textoDeMinutos(realizado))) {
+          const base = antes ?? dados.dataLimite;
+          const nova = new Date(base.getFullYear(), base.getMonth(), base.getDate(), Math.floor(realizado / 60), realizado % 60);
+          if (nova > new Date()) return mostrarErros(form, { realizado: 'Essa hora ainda não chegou.' });
+          dados.iniciadaEm = nova;
+        }
         limparErros(form);
         estadoEnviando(form, true);
         try {
-          const salva = await atualizarTarefa(tarefa.id, {
-            titulo,
-            descricao: String(fd.get('descricao') ?? ''),
-            status: Number(fd.get('status')),
-            categoriaId: Number(fd.get('categoriaId')),
-            dataLimite: new Date(dia.getFullYear(), dia.getMonth(), dia.getDate(), Math.floor(minutos / 60), minutos % 60),
-          });
+          const salva = await atualizarTarefa(tarefa.id, dados);
           fechar(salva);
         } catch (erro) {
           estadoEnviando(form, false);

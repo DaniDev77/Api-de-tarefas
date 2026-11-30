@@ -10,11 +10,14 @@ import { normalizar, diaMes, plural, inicioDoDia, somarDias, diferencaDias } fro
 import { criarFonteApi } from './data/api.js';
 import { criarFonteDemo, restaurarDemonstracao } from './data/demo.js';
 import { API_PADRAO, TEMPO_DESFAZER_MS, SEMANAS_PADRAO } from './config.js';
-import { STATUS, estaAberta } from './domain/enums.js';
-import { datasDaSerie, datasParaEstender, proximosAbertos, minutosDeTexto, chaveDia, fimSugerido, intervaloEntre, indiceRotina } from './domain/rotina.js';
+import { STATUS, estaAberta, estaFeita } from './domain/enums.js';
+import { datasDaSerie, datasParaEstender, proximosAbertos, minutosDeTexto, chaveDia, fimSugerido, intervaloEntre, indiceRotina, fimDe, minutosDeAtraso, textoAtraso, horaTexto } from './domain/rotina.js';
 import { espalharHorarios } from './domain/frase.js';
+import { navegar } from './core/router.js';
 import { toast } from './ui/toast.js';
 import { emojiDe, emojiFeito } from './ui/emojis.js';
+import { notificarSistema } from './ui/notificar.js';
+import { pulsarFundo } from './ui/fundo.js';
 
 // index.html?demo abre direto no modo demonstração (link para apresentar o sistema)
 const linkDemo = new URLSearchParams(location.search).has('demo');
@@ -25,6 +28,24 @@ const preferencias = {
   tema: ler('tema', 'sistema'),
   fundo: ler('fundo', 'vivo'),
 };
+
+/**
+ * O foco guardado neste navegador. Vindo de uma versão anterior: um foco que já tinha sido concluído
+ * sozinho não volta (o item já está feito); o resto continua de onde parou.
+ */
+function lerFoco() {
+  const f = ler('foco', null);
+  if (!f || !f.tarefaId || !Number.isFinite(f.fimEm)) return null;
+  if (f.concluidoEm) {
+    remover('foco');
+    return null;
+  }
+  const { concluidoEm, falhou, ...resto } = f;
+  return { avisadoEm: null, ...resto };
+}
+
+/** Quando o foco começou (ms). Um foco antigo, sem a hora guardada, usa a do item ou a duração. */
+const inicioDoFoco = (f, t) => f.iniciadoEm ?? t?.iniciadaEm?.getTime() ?? f.fimEm - f.duracaoMs;
 
 export const store = criarStore({
   fase: 'carregando', // carregando | pronto | erro
@@ -39,7 +60,7 @@ export const store = criarStore({
   tarefas: [],
   habitos: [],
   suportaHabitos: false, // a API tem o HabitoController?
-  foco: ler('foco', null), // { tarefaId, duracaoMs, fimEm, restanteMs, pausado }
+  foco: lerFoco(), // { tarefaId, duracaoMs, fimEm, restanteMs, pausado, iniciadoEm, avisadoEm }
   sincronizadoEm: null,
   sincronizando: false,
 });
@@ -114,6 +135,8 @@ export async function carregarTudo() {
       if (id !== cargaAtual) return;
     }
     store.set({ fase: 'pronto', erro: null, usuarios, categorias, tarefas: visiveis, habitos: habitos ?? [], suportaHabitos, sincronizadoEm: new Date(), sincronizando: false });
+    // um foco que acabou com o app fechado é concluído agora, com a hora em que o tempo acabou
+    agendarFimDoFoco();
     const s = store.get();
     if (!s.usuarios.some((u) => u.id === s.perfilId) && s.usuarios.length === 1) definirPerfil(s.usuarios[0].id);
   } catch (erro) {
@@ -480,10 +503,45 @@ export async function encerrarHabito(serie) {
   else barra.terminar(`${serie.titulo} encerrado. O histórico continua no Progresso.`);
 }
 
+/**
+ * Os horários de realização que acompanham uma mudança de status (a mesma regra do
+ * TarefaModel.RegistrarRealizacao da API, que também é aplicada lá):
+ * - fazendo agora (foco): guarda quando começou;
+ * - feito: guarda quando terminou; "realizado" é quando começou (o início do foco) ou, sem foco, agora;
+ * - a fazer ou pulado: sem horários.
+ * Um item de um dia que já passou, marcado depois e sem foco, fica registrado no próprio horário
+ * (a pessoa só esqueceu de marcar; não vira "com atraso").
+ */
+function horariosDoStatus(t, status, { iniciadaEm = null, concluidaEm = null } = {}, agora = new Date()) {
+  if (status === STATUS.EM_ANDAMENTO) {
+    // "Mais 5 min" depois de concluir: o início continua o mesmo
+    const manter = t.status === STATUS.EM_ANDAMENTO || t.status === STATUS.CONCLUIDA;
+    return { iniciadaEm: iniciadaEm ?? (manter ? t.iniciadaEm : null) ?? agora, concluidaEm: null };
+  }
+  if (status === STATUS.CONCLUIDA) {
+    if (t.status === STATUS.CONCLUIDA) {
+      // já estava feito: muda só o que veio (ex.: corrigir a hora em que foi feito)
+      const ini = iniciadaEm ?? t.iniciadaEm ?? null;
+      const fim = concluidaEm ?? t.concluidaEm ?? null;
+      return { iniciadaEm: ini, concluidaEm: ini && fim && ini > fim ? ini : fim };
+    }
+    const depois = !iniciadaEm && !concluidaEm && t.status !== STATUS.EM_ANDAMENTO && t.dataLimite < inicioDoDia(agora);
+    const fim = concluidaEm ?? (depois ? fimDe(t) : agora);
+    let ini = iniciadaEm ?? (t.status === STATUS.EM_ANDAMENTO ? t.iniciadaEm : null) ?? (depois ? t.dataLimite : fim);
+    if (ini > fim) ini = fim;
+    return { iniciadaEm: ini, concluidaEm: fim };
+  }
+  return { iniciadaEm: null, concluidaEm: null };
+}
+
 export async function atualizarTarefa(id, dados, { mensagem = 'Item salvo' } = {}) {
   const anterior = store.get().tarefas.find((t) => t.id === id);
   if (!anterior) return null;
   const otimista = { ...anterior, ...dados };
+  // mudou o status (ou vieram horários): acerta quando começou e quando terminou
+  if ((dados.status !== undefined && dados.status !== anterior.status) || 'iniciadaEm' in dados || 'concluidaEm' in dados) {
+    Object.assign(otimista, horariosDoStatus(anterior, otimista.status, { iniciadaEm: dados.iniciadaEm, concluidaEm: dados.concluidaEm }));
+  }
   // mudou o início de um item com fim: o fim anda junto (a duração fica igual)
   if (dados.dataLimite && anterior.fim && !('fim' in dados)) otimista.fim = new Date(anterior.fim.getTime() + (dados.dataLimite - anterior.dataLimite));
   store.set((s) => ({ tarefas: substituir(s.tarefas, otimista) }));
@@ -498,25 +556,38 @@ export async function atualizarTarefa(id, dados, { mensagem = 'Item salvo' } = {
   }
 }
 
+/** "Feito: Academia" ou, se foi depois do horário, "Feito com 1 h de atraso: Academia". */
+export function textoFeito(t) {
+  const atraso = minutosDeAtraso(t);
+  return atraso > 0 ? `Feito com ${textoAtraso(atraso)} de atraso: ${t.titulo}` : `Feito: ${t.titulo}`;
+}
+
 const MENSAGEM_STATUS = {
   [STATUS.A_FAZER]: (t) => `Reaberto: ${t.titulo}`,
   [STATUS.EM_ANDAMENTO]: (t) => `Fazendo agora: ${t.titulo}`,
-  [STATUS.CONCLUIDA]: (t) => `Feito: ${t.titulo}`,
+  [STATUS.CONCLUIDA]: textoFeito,
   [STATUS.CANCELADA]: (t) => `Pulado hoje: ${t.titulo}`,
 };
 
-/** Muda o status com "Desfazer" na notificação. */
-export function mudarStatus(id, status, { desfazer = true } = {}) {
+/**
+ * Muda o status com "Desfazer" na notificação.
+ * @param {{ desfazer?: boolean, iniciadaEm?: Date, concluidaEm?: Date, detalhe?: string }} [opcoes]
+ *   iniciadaEm/concluidaEm: os horários de realização (o foco manda o início dele e a hora do "Concluído")
+ */
+export function mudarStatus(id, status, { desfazer = true, iniciadaEm, concluidaEm, detalhe } = {}) {
   const tarefa = store.get().tarefas.find((t) => t.id === id);
   if (!tarefa || tarefa.status === status) return Promise.resolve(tarefa);
-  const anterior = tarefa.status;
-  return atualizarTarefa(id, { status }, { mensagem: null }).then((salva) => {
-    if (desfazer) {
-      toast(MENSAGEM_STATUS[status](tarefa), {
+  // o "Desfazer" volta o status e os horários de antes
+  const anterior = { status: tarefa.status, iniciadaEm: tarefa.iniciadaEm ?? null, concluidaEm: tarefa.concluidaEm ?? null };
+  const dados = { status, ...(iniciadaEm ? { iniciadaEm } : {}), ...(concluidaEm ? { concluidaEm } : {}) };
+  return atualizarTarefa(id, dados, { mensagem: null }).then((salva) => {
+    if (desfazer && salva) {
+      toast(MENSAGEM_STATUS[status](salva), {
         tipo: 'sucesso',
+        detalhe,
         emoji: status === STATUS.CONCLUIDA ? emojiFeito() : undefined,
         efeito: status === STATUS.CONCLUIDA ? 'faiscas' : undefined,
-        acao: { rotulo: 'Desfazer', fn: () => atualizarTarefa(id, { status: anterior }, { mensagem: null }).catch(() => {}) },
+        acao: { rotulo: 'Desfazer', fn: () => atualizarTarefa(id, anterior, { mensagem: null }).catch(() => {}) },
       });
     }
     return salva;
@@ -575,25 +646,134 @@ export function efetivarExclusoesPendentes() {
 }
 
 // ---------------------------------------------------------------- foco (cronômetro)
+// O foco guarda a hora de término, não um contador: recarregar a página não perde o tempo.
+// Quando o tempo acaba, o Pauta avisa e espera a pessoa decidir (o item nunca é marcado sozinho):
+// - "Concluído": o item fica feito. Realizado = quando o foco começou; concluído = quando ela apertou.
+// - "Mais tempo": ela escolhe quantos minutos a mais; o início do foco não muda.
+
+let timerFimFoco = 0;
+const MAX_MINUTOS_FOCO = 240;
 
 function gravarFoco(foco) {
   if (foco) gravar('foco', foco);
   else remover('foco');
   store.set({ foco });
+  agendarFimDoFoco(foco);
 }
 
-/** Começa um foco: o item fica "Fazendo agora" (EmAndamento) na API enquanto o cronômetro roda. */
+/** Marca o despertador do fim do foco (uma conta só, sem relógio rodando a cada segundo). */
+function agendarFimDoFoco(f = store.get().foco) {
+  clearTimeout(timerFimFoco);
+  if (!f || f.pausado || f.avisadoEm) return;
+  timerFimFoco = setTimeout(() => avisarFimDoFoco(), Math.max(0, f.fimEm - Date.now()) + 60);
+}
+
+/** O tempo do foco acabou (e ele não está pausado)? */
+export const focoAcabou = (f, agora = Date.now()) => Boolean(f && !f.pausado && agora >= f.fimEm);
+
+/** Começa um foco: o item fica "Fazendo agora" (EmAndamento) na API, com a hora em que começou. */
 export async function iniciarFoco(tarefaId, minutos) {
   const t = store.get().tarefas.find((x) => x.id === tarefaId);
   if (!t) return;
-  const duracaoMs = Math.max(1, minutos) * 60_000;
-  gravarFoco({ tarefaId, duracaoMs, fimEm: Date.now() + duracaoMs, restanteMs: null, pausado: false });
-  if (estaAberta(t) && t.status !== STATUS.EM_ANDAMENTO) await atualizarTarefa(tarefaId, { status: STATUS.EM_ANDAMENTO }, { mensagem: null }).catch(() => {});
+  const agora = Date.now();
+  const duracaoMs = Math.min(MAX_MINUTOS_FOCO, Math.max(1, minutos)) * 60_000;
+  gravarFoco({ tarefaId, duracaoMs, fimEm: agora + duracaoMs, restanteMs: null, pausado: false, iniciadoEm: agora, avisadoEm: null });
+  if (estaAberta(t)) await atualizarTarefa(tarefaId, { status: STATUS.EM_ANDAMENTO, iniciadaEm: new Date(agora) }, { mensagem: null }).catch(() => {});
+}
+
+/**
+ * Mais tempo no mesmo foco. Se o tempo já acabou, conta a partir de agora; se ainda está rodando,
+ * soma ao que falta; pausado, soma ao que ficou guardado. O início do foco (a hora "realizada") não muda.
+ * @param {number} minutos de 1 a 240
+ */
+export async function maisTempoNoFoco(minutos) {
+  const f = store.get().foco;
+  if (!f) return;
+  const t = store.get().tarefas.find((x) => x.id === f.tarefaId);
+  if (!t) return gravarFoco(null);
+  const extra = Math.min(MAX_MINUTOS_FOCO, Math.max(1, Math.round(Number(minutos) || 0))) * 60_000;
+  const agora = Date.now();
+  fecharAvisoDoFim();
+  if (f.pausado) {
+    gravarFoco({ ...f, restanteMs: (f.restanteMs ?? 0) + extra, duracaoMs: Math.max(f.duracaoMs, (f.restanteMs ?? 0) + extra), avisadoEm: null });
+  } else if (agora >= f.fimEm) {
+    // o tempo tinha acabado: um trecho novo, o anel começa de novo
+    gravarFoco({ ...f, duracaoMs: extra, fimEm: agora + extra, avisadoEm: null });
+  } else {
+    gravarFoco({ ...f, duracaoMs: f.duracaoMs + extra, fimEm: f.fimEm + extra, avisadoEm: null });
+  }
+  // o item continua "fazendo agora" (se alguém o reabriu em outro aparelho, volta a ficar)
+  if (t.status !== STATUS.EM_ANDAMENTO && estaAberta(t)) {
+    await atualizarTarefa(t.id, { status: STATUS.EM_ANDAMENTO, iniciadaEm: new Date(inicioDoFoco(f, t)) }, { mensagem: null }).catch(() => {});
+  }
+}
+
+let avisoDoFim = null; // o toast "O tempo do foco acabou" (fica na tela até a pessoa decidir)
+function fecharAvisoDoFim() {
+  avisoDoFim?.();
+  avisoDoFim = null;
+}
+
+/**
+ * O tempo acabou: avisa e espera a pessoa decidir. Fora da tela do foco, um aviso fica na tela com
+ * "Concluído" e "Mais tempo"; com o Pauta em segundo plano, vai também uma notificação do sistema.
+ * Se o Pauta estava fechado quando o tempo acabou, o aviso aparece quando ele abrir.
+ */
+export function avisarFimDoFoco() {
+  const s = store.get();
+  const f = s.foco;
+  if (!focoAcabou(f) || f.avisadoEm) return;
+  if (s.fase !== 'pronto') return; // os dados ainda não chegaram: carregarTudo agenda de novo
+  const t = s.tarefas.find((x) => x.id === f.tarefaId);
+  if (!t) return gravarFoco(null);
+  if (!estaAberta(t)) return gravarFoco(null); // já foi marcado (ou pulado) por outro caminho
+  gravarFoco({ ...f, avisadoEm: Date.now() });
+  navigator.vibrate?.([160, 90, 160]);
+
+  const comeco = horaTexto(new Date(inicioDoFoco(f, t)));
+  const acabou = horaTexto(new Date(f.fimEm));
+  // na tela deste foco, a própria tela mostra o "Concluído" e o mais tempo
+  const [rotaAtual, busca = ''] = location.hash.replace(/^#\/?/, '').split('?');
+  const tarefaNaTela = new URLSearchParams(busca).get('tarefa');
+  const naTelaDoFoco = rotaAtual === 'foco' && (!tarefaNaTela || Number(tarefaNaTela) === t.id);
+  if (!naTelaDoFoco) {
+    fecharAvisoDoFim();
+    avisoDoFim = toast(`O tempo do foco acabou: ${t.titulo}`, {
+      emoji: emojiDe(t.titulo),
+      efeito: 'chamar',
+      detalhe: `Começou às ${comeco} e acabou às ${acabou}. Terminou?`,
+      duracao: Infinity,
+      chave: 'foco-fim',
+      acoes: [
+        { rotulo: 'Concluído', fn: () => concluirFoco().catch(() => {}) },
+        { rotulo: 'Mais tempo', fn: () => navegar('foco', { tarefa: t.id }) },
+      ],
+    });
+  }
+  if (document.visibilityState !== 'visible') {
+    notificarSistema('O tempo do foco acabou', {
+      corpo: `${t.titulo}: começou às ${comeco}. Terminou? Marque como concluído ou continue por mais 5 min.`,
+      tag: 'pauta-foco',
+      dados: { foco: true, abrir: `#/foco?tarefa=${t.id}` },
+      acoes: [
+        { acao: 'concluir-foco', titulo: 'Concluído' },
+        { acao: 'mais-foco', titulo: 'Mais 5 min' },
+      ],
+    });
+  }
+}
+
+/** "Concluído" (no foco, no aviso ou na notificação): a gota de luz cai e o item fica feito. */
+export async function concluirFoco() {
+  const f = store.get().foco;
+  if (!f) return;
+  pulsarFundo(document.querySelector('.foco__relogio') ?? document.querySelector(`[data-marcar="${f.tarefaId}"]`));
+  return encerrarFoco({ concluir: true });
 }
 
 export function pausarFoco() {
   const f = store.get().foco;
-  if (!f || f.pausado) return;
+  if (!f || f.pausado || focoAcabou(f)) return;
   gravarFoco({ ...f, pausado: true, restanteMs: Math.max(0, f.fimEm - Date.now()) });
 }
 
@@ -603,18 +783,42 @@ export function retomarFoco() {
   gravarFoco({ ...f, pausado: false, fimEm: Date.now() + f.restanteMs, restanteMs: null });
 }
 
-/** Termina o foco. concluir: marca o item como feito; senão ele volta para "A fazer". */
+/**
+ * Termina o foco. concluir: o item fica feito (realizado = quando o foco começou, concluído = agora);
+ * senão ele volta para "A fazer".
+ */
 export async function encerrarFoco({ concluir = false } = {}) {
   const f = store.get().foco;
   if (!f) return;
+  fecharAvisoDoFim();
   gravarFoco(null);
   const t = store.get().tarefas.find((x) => x.id === f.tarefaId);
   if (!t) return;
-  if (concluir) await mudarStatus(t.id, STATUS.CONCLUIDA).catch(() => {});
-  else if (t.status === STATUS.EM_ANDAMENTO) await atualizarTarefa(t.id, { status: STATUS.A_FAZER }, { mensagem: null }).catch(() => {});
+  if (concluir) {
+    if (estaFeita(t)) return;
+    const inicio = new Date(Math.min(inicioDoFoco(f, t), Date.now()));
+    await mudarStatus(t.id, STATUS.CONCLUIDA, { iniciadaEm: inicio, concluidaEm: new Date(), detalhe: `Realizado às ${horaTexto(inicio)}, quando o foco começou.` }).catch(() => {});
+  } else if (t.status === STATUS.EM_ANDAMENTO) {
+    await atualizarTarefa(t.id, { status: STATUS.A_FAZER }, { mensagem: null }).catch(() => {});
+  }
 }
 
+/** Quanto falta (0 quando acabou). */
 export const restanteFoco = (f, agora = Date.now()) => (f ? (f.pausado ? f.restanteMs : Math.max(0, f.fimEm - agora)) : 0);
+
+/**
+ * Os botões da notificação do sistema ("Concluído", "Mais 5 min") chegam pelo service worker;
+ * um toque no corpo da notificação abre a tela certa (pauta:abrir).
+ */
+export function ouvirNotificacoesDoFoco() {
+  navigator.serviceWorker?.addEventListener('message', (e) => {
+    const m = e.data;
+    if (m?.tipo === 'pauta:abrir' && typeof m.hash === 'string' && m.hash.startsWith('#/')) location.hash = m.hash;
+    if (m?.tipo !== 'pauta:foco') return;
+    if (m.acao === 'concluir-foco') concluirFoco().catch(() => {});
+    if (m.acao === 'mais-foco') maisTempoNoFoco(5).catch(() => {});
+  });
+}
 
 // ---------------------------------------------------------------- perfis e áreas
 
