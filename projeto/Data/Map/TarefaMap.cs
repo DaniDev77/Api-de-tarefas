@@ -31,6 +31,11 @@ namespace projeto.Data.Map
                 .IsRequired()
                 .HasDefaultValue(StatusTarefa.AFazer);
 
+            builder.Property(x => x.IniciadaEm);
+            builder.Property(x => x.ConcluidaEm);
+            builder.Ignore(x => x.MinutosDeAtraso);
+            builder.Ignore(x => x.ConcluidaComAtraso);
+
             builder.Property(x => x.Prioridade)
                 .IsRequired();
 
@@ -50,6 +55,7 @@ namespace projeto.Data.Map
             // e "já existe a tarefa deste hábito neste dia?"
             builder.HasIndex(x => new { x.UsuarioId, x.DataLimite });
             builder.HasIndex(x => new { x.HabitoId, x.DataInicio });
+
         }
     }
 }
