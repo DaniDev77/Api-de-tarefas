@@ -97,8 +97,8 @@ namespace projeto.Controllers
             {
                 if (!h.EhLembrete())
                     ModelState.AddModelError(nameof(h.LembrarACadaMinutos), "O aviso repetido é só para hábitos sem horário.");
-                else if (h.LembrarACadaMinutos < 15 || h.LembrarACadaMinutos > 720)
-                    ModelState.AddModelError(nameof(h.LembrarACadaMinutos), "Use de 15 a 720 minutos.");
+                else if (h.LembrarACadaMinutos < 5 || h.LembrarACadaMinutos > 720)
+                    ModelState.AddModelError(nameof(h.LembrarACadaMinutos), "Use de 5 a 720 minutos.");
             }
 
             if (h.DataFim != null && h.DataFim.Value.Date < h.DataInicio.Date)
