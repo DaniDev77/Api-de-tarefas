@@ -35,11 +35,8 @@ namespace projeto.Controllers
         [HttpPost]
         public async Task<ActionResult<TarefaModel>> Cadastrar([FromBody] TarefaModel tarefaModel)
         {
-            if (tarefaModel.DataInicio > tarefaModel.DataLimite)
-            {
-                ModelState.AddModelError(nameof(tarefaModel.DataLimite), "O fim vem antes do início.");
-                return ValidationProblem(ModelState);
-            }
+            ValidarDatas(tarefaModel);
+            if (!ModelState.IsValid) return ValidationProblem(ModelState);
             TarefaModel tarefa = await _tarefaRepositorio.Adicionar(tarefaModel);
             return Ok(tarefa);
         }
@@ -47,11 +44,8 @@ namespace projeto.Controllers
         [HttpPut("{id}")]
         public async Task<ActionResult<TarefaModel>> Atualizar([FromBody] TarefaModel tarefaModel, int id)
         {
-            if (tarefaModel.DataInicio > tarefaModel.DataLimite)
-            {
-                ModelState.AddModelError(nameof(tarefaModel.DataLimite), "O fim vem antes do início.");
-                return ValidationProblem(ModelState);
-            }
+            ValidarDatas(tarefaModel);
+            if (!ModelState.IsValid) return ValidationProblem(ModelState);
             TarefaModel tarefa = await _tarefaRepositorio.Atualizar(tarefaModel, id);
             return Ok(tarefa);
         }
@@ -62,5 +56,24 @@ namespace projeto.Controllers
             bool apagado = await _tarefaRepositorio.Apagar(id);
             return Ok(apagado);
         }
+
+        // As datas que chegam do site. Cada erro vai para o campo certo.
+        private void ValidarDatas(TarefaModel t)
+        {
+            if (t.DataInicio > t.DataLimite)
+                ModelState.AddModelError(nameof(t.DataLimite), "O fim vem antes do início.");
+
+            if (t.IniciadaEm != null && t.ConcluidaEm != null && t.IniciadaEm > t.ConcluidaEm)
+                ModelState.AddModelError(nameof(t.ConcluidaEm), "A conclusão vem antes do início.");
+
+            // folga de 5 minutos para o relógio do aparelho
+            DateTime limite = DateTime.Now.AddMinutes(5);
+            if (t.IniciadaEm > limite)
+                ModelState.AddModelError(nameof(t.IniciadaEm), "O início não pode estar no futuro.");
+            if (t.ConcluidaEm > limite)
+                ModelState.AddModelError(nameof(t.ConcluidaEm), "A conclusão não pode estar no futuro.");
+        }
     }
 }
+    
+
