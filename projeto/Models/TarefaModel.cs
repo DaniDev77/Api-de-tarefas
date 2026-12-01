@@ -17,6 +17,10 @@ namespace projeto.Models
         public DateTime DataLimite { get; set; }
 
         public StatusTarefa Status { get; set; } = StatusTarefa.AFazer;
+        public const int ToleranciaAtrasoMinutos = 5;   // logo no início da classe
+        public DateTime? IniciadaEm { get; set; }       // início do foco
+        public DateTime? ConcluidaEm { get; set; }      // toque em "Concluído"
+
         public PrioriedadeTarefa Prioridade { get; set; } = PrioriedadeTarefa.Media;
 
         // Chave estrangeira - Usuario
@@ -31,5 +35,38 @@ namespace projeto.Models
         public int? HabitoId { get; set; }
         [JsonIgnore]
         public HabitoModel? Habito { get; set; }
+    
+    public int? MinutosDeAtraso
+        {
+            get
+            {
+                if (Status != StatusTarefa.Concluida) return null;
+                DateTime? realizada = IniciadaEm ?? ConcluidaEm;
+                if (realizada == null) return null;
+                int minutos = (int)Math.Floor((realizada.Value - DataLimite).TotalMinutes);
+                return minutos > ToleranciaAtrasoMinutos ? minutos : 0;
+            }
+        }
+        public bool ConcluidaComAtraso => MinutosDeAtraso > 0;
+
+        public void RegistrarRealizacao(StatusTarefa? statusAnterior, DateTime? iniciadaInformada, DateTime? concluidaInformada, DateTime agora)
+        {
+            switch (Status)
+            {
+                case StatusTarefa.EmAndamento:
+                    IniciadaEm = iniciadaInformada ?? IniciadaEm ?? agora;
+                    ConcluidaEm = null;
+                    break;
+                case StatusTarefa.Concluida:
+                    ConcluidaEm = concluidaInformada ?? (statusAnterior == StatusTarefa.Concluida ? ConcluidaEm : null) ?? agora;
+                    IniciadaEm = iniciadaInformada ?? IniciadaEm ?? ConcluidaEm;
+                    if (IniciadaEm > ConcluidaEm) IniciadaEm = ConcluidaEm;
+                    break;
+                default:
+                    IniciadaEm = null;
+                    ConcluidaEm = null;
+                    break;
+            }
+        }
     }
 }
