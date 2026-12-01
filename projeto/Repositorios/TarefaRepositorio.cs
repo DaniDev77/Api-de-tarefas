@@ -2,6 +2,7 @@
 using projeto.Models;
 using projeto.Repositorios.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using projeto.Enums;
 
 namespace projeto.Repositorios
 {
@@ -41,8 +42,9 @@ namespace projeto.Repositorios
                 .FirstOrDefaultAsync(x => x.Id == id);
         }
 
-        public async Task<TarefaModel> Adicionar(TarefaModel tarefa)
+        public  async Task<TarefaModel> Adicionar(TarefaModel tarefa)
         {
+            tarefa.RegistrarRealizacao(null, tarefa.IniciadaEm, tarefa.ConcluidaEm, DateTime.Now);
             await _dbContext.Tarefas.AddAsync(tarefa);
             await _dbContext.SaveChangesAsync();
             return tarefa;
@@ -52,7 +54,8 @@ namespace projeto.Repositorios
         {
             TarefaModel tarefaPorId = await BuscarPorId(id)
                 ?? throw new Exception($"Tarefa para o ID: {id} nao foi encontrada no banco de dados.");
-
+            StatusTarefa statusAnterior = tarefaPorId.Status;
+         
             tarefaPorId.Titulo = tarefa.Titulo;
             tarefaPorId.Descricao = tarefa.Descricao;
             tarefaPorId.DataInicio = tarefa.DataInicio;
@@ -62,6 +65,8 @@ namespace projeto.Repositorios
             tarefaPorId.UsuarioId = tarefa.UsuarioId;
             tarefaPorId.CategoriaId = tarefa.CategoriaId;
             tarefaPorId.HabitoId = tarefa.HabitoId;
+
+            tarefaPorId.RegistrarRealizacao(statusAnterior, tarefa.IniciadaEm, tarefa.ConcluidaEm, DateTime.Now);
 
             _dbContext.Tarefas.Update(tarefaPorId);
             await _dbContext.SaveChangesAsync();
