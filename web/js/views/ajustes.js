@@ -2,11 +2,12 @@
 // instalar no celular e atalhos. Cada seção salva sozinha.
 import { html, render } from '../core/html.js';
 import { dataHora, plural } from '../core/format.js';
+import { navegar } from '../core/router.js';
 import { icone } from '../ui/icons.js';
 import { confirmar } from '../ui/modal.js';
 import { toast } from '../ui/toast.js';
 import { inicial, tituloTela } from '../ui/pecas.js';
-import { store, perfilAtual, definirPerfil, definirFonte, definirApiUrl, definirTema, definirFundo, testarConexao, reiniciarDemonstracao, carregarTudo } from '../state.js';
+import { store, perfilAtual, sair, definirPerfil, definirFonte, definirApiUrl, definirTema, definirFundo, testarConexao, reiniciarDemonstracao, carregarTudo } from '../state.js';
 import { abrirFormPerfil } from '../forms/perfil-form.js';
 import { API_PADRAO, APP } from '../config.js';
 import { janelaAvisos, definirJanelaAvisos, testarAviso } from '../ui/lembretes.js';
@@ -61,16 +62,22 @@ export default {
 
           ${secao({
             id: 'aj-perfil',
-            titulo: 'Perfil',
-            texto: 'Cada perfil é um usuário da API, com a sua própria rotina. Troque quando outra pessoa for usar neste aparelho.',
-            corpo: html`${perfil
+            titulo: s.comConta || s.fase === 'conta' ? 'Conta' : 'Perfil',
+            texto: s.fase === 'conta'
+              ? 'Entre para ver a sua rotina.'
+              : s.comConta
+                ? 'A sua rotina é só sua. Saia quando outra pessoa for usar neste aparelho.'
+                : 'Cada perfil é um usuário da API, com a sua própria rotina. Troque quando outra pessoa for usar neste aparelho.',
+            corpo: s.fase === 'conta' ? html`<a class="botao botao--primario" href="#/hoje">Entrar ou criar conta</a>` : html`${perfil
                 ? html`<div class="perfil-cartao">${inicial(perfil.nome)}<div class="perfil-cartao__texto"><strong>${perfil.nome}</strong><span>${perfil.email || 'sem e-mail'}${perfil.telefone ? ` · ${perfil.telefone}` : ''}</span></div>
                     <button type="button" class="botao botao--secundario botao--p" data-editar-perfil>Editar</button></div>`
                 : html`<p>Nenhum perfil escolhido.</p>`}
               ${outros.length
                 ? html`<ul class="lista-curta">${outros.map((u) => html`<li><button type="button" class="lista-curta__linha" data-usar-perfil="${u.id}">${inicial(u.nome)}<span class="lista-curta__nome">${u.nome}</span><span class="lista-curta__valor">Usar este perfil</span></button></li>`)}</ul>`
                 : ''}
-              <button type="button" class="botao-texto" data-novo-perfil>${icone('user-plus', { tamanho: 16 })}Novo perfil</button>`,
+              ${s.comConta
+                ? html`<button type="button" class="botao-texto" data-sair>${icone('log-out', { tamanho: 16 })}Sair da conta</button>`
+                : html`<button type="button" class="botao-texto" data-novo-perfil>${icone('user-plus', { tamanho: 16 })}Novo perfil</button>`}`,
           })}
 
           ${secao({
@@ -228,6 +235,10 @@ export default {
     raiz.addEventListener('click', async (e) => {
       if (e.target.closest('[data-editar-perfil]')) abrirFormPerfil({ perfil: perfilAtual() });
       if (e.target.closest('[data-novo-perfil]')) abrirFormPerfil();
+      if (e.target.closest('[data-sair]')) {
+        sair();
+        navegar('hoje');
+      }
       const usar = e.target.closest('[data-usar-perfil]');
       if (usar) {
         definirPerfil(Number(usar.dataset.usarPerfil));
@@ -282,7 +293,7 @@ export default {
 
     desenhar(estado);
     let assinatura = '';
-    const assinar = (s) => `${s.fonte}|${s.apiUrl}|${s.tema}|${s.fundo}|${s.perfilId}|${s.usuarios.map((u) => u.id + u.nome + u.email + u.telefone).join()}|${s.sincronizadoEm}`;
+    const assinar = (s) => `${s.fase === 'conta'}|${s.comConta}|${s.fonte}|${s.apiUrl}|${s.tema}|${s.fundo}|${s.perfilId}|${s.usuarios.map((u) => u.id + u.nome + u.email + u.telefone).join()}|${s.sincronizadoEm}`;
     assinatura = assinar(estado);
     return {
       atualizar(s) {

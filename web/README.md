@@ -3,13 +3,14 @@
 Frontend de rotina pessoal para a API ASP.NET Core do projeto (`Usuario`, `Categoria` e `Tarefa`):
 beber água, academia, estudos, acordar, dormir, o que fizer parte do dia.
 Feito só com HTML, CSS e JavaScript (módulos ES), **sem build e sem dependências**: abre no VS Code e roda.
-A API **não foi alterada**: a rotina é montada em cima das Tarefas que já existem.
+Cada pessoa entra com e-mail e senha e só vê a rotina dela.
 
 - **Hoje**: a pauta do dia por manhã, tarde e noite; segure o botão para marcar; o Ritmo do dia mostra cada item no seu horário
 - **Progresso**: constância de 30 dias, mapa de 17 semanas, sequências, períodos do dia, dias da semana e áreas
 - **Rotina**: os hábitos por área, até quando estão na pauta, estender, editar e encerrar
 - **Foco**: cronômetro para estudar, ler ou treinar, ligado ao status "Em andamento" da API
-- **Ajustes**: perfil, endereço da API, tema, instalar no celular e modo demonstração
+- **Conta**: criar, entrar, meus dados e sair
+- **Ajustes**: conta, endereço da API, tema, instalar no celular e modo demonstração
 
 ---
 
@@ -84,7 +85,7 @@ Para mostrar a um cliente, abra direto `http://127.0.0.1:5500/index.html?demo`: 
 
 | Na rotina | Na API | Como |
 |---|---|---|
-| Perfil (quem usa) | `Usuario` | Cada perfil tem a sua rotina. E-mail e telefone são opcionais. |
+| Conta (quem usa) | `Usuario` e `/api/Conta` | `POST criar` e `POST entrar` devolvem um token, que vai em todo pedido (`Authorization: Bearer`). `GET eu` diz quem está conectado. Se a API ainda não tiver o `ContaController` (404), o site volta à escolha de perfil, sem senha. |
 | Área (Saúde, Treino…) | `Categoria` | O tom de cada área vem do ID e não muda. |
 | Hábito | `Habito` | A regra: dias da semana (`DiasSemana` "1,3,5"), `HoraInicio` e `HoraFim`, prazo (`DataFim`, nulo = sem prazo). |
 | Hábito sem horário (água) | `Habito` sem horas | Lembrete: vale o dia todo (00:00 às 23:59), nunca fica atrasado. `LembrarACadaMinutos` liga o aviso. |
@@ -174,7 +175,7 @@ web/
     │                       notificações do sistema (notificar.js), lembretes, conflito (a pergunta de mesmo horário), choque (o aviso dos formulários), figuras, dica, paleta, "segure para marcar"
     ├── forms/              detalhes do item, hábito, área e perfil
     ├── vendor/charts.js    gráficos em SVG (da taste-skill)
-    └── views/              hoje, adicao, boas-vindas, progresso, rotina, foco, ajustes, conexao
+    └── views/              hoje, adicao, boas-vindas, progresso, rotina, foco, ajustes, conexao, conta (entrar e criar conta)
 ```
 
 ## Como funciona por dentro
@@ -188,6 +189,7 @@ web/
 - **Em lote, com limite**: criar um hábito de 4 semanas manda dezenas de POST, no máximo 4 ao mesmo tempo, com o progresso numa notificação.
 - **Atualização otimista**: marcar muda a tela na hora; se a API recusar, volta e aparece o motivo.
 - **Remover com desfazer**: o item some na hora e só é apagado na API depois de 6 segundos.
+- **Sessão**: o token fica no navegador (`localStorage`) e vale só para o endereço de API que o criou. É trocado por um novo uma vez por dia; se vencer, o Pauta volta para "Entrar" e explica. Sair em uma aba sai em todas.
 - **Exclusão em cascata**: excluir um perfil ou uma área apaga as tarefas ligadas (`ON DELETE CASCADE`). A tela avisa quantas antes.
 - **Erros da API traduzidos**: validação (400) aparece no campo certo; exceções (500) viram uma mensagem clara.
 - **Sincronização**: ao voltar para a aba depois de 45 segundos, os dados são recarregados. O "agora" anda sozinho a cada minuto.

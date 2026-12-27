@@ -6,7 +6,7 @@ import { estaAberta, STATUS } from '../domain/enums.js';
 import * as R from '../domain/rotina.js';
 import { icone } from './icons.js';
 import { ponto } from './pecas.js';
-import { store, carregarTudo, definirTema, perfilAtual, mudarStatus } from '../state.js';
+import { store, carregarTudo, definirTema, perfilAtual, mudarStatus, sair } from '../state.js';
 import { abrirFormHabito } from '../forms/habito-form.js';
 import { abrirFormArea } from '../forms/area-form.js';
 import { abrirFormPerfil } from '../forms/perfil-form.js';
@@ -30,7 +30,12 @@ function acoesFixas() {
     { grupo: 'Ações', rotulo: 'Escrever um item novo', icone: 'plus', atalho: 'N', fn: focarAdicao },
     { grupo: 'Ações', rotulo: 'Novo hábito', icone: 'repeat-2', fn: () => abrirFormHabito() },
     { grupo: 'Ações', rotulo: 'Nova área', icone: 'plus', fn: () => abrirFormArea() },
-    { grupo: 'Ações', rotulo: 'Novo perfil', icone: 'user-plus', fn: () => abrirFormPerfil() },
+    ...(store.get().comConta
+      ? [
+          { grupo: 'Ações', rotulo: 'Meus dados', icone: 'user', fn: () => abrirFormPerfil({ perfil: perfilAtual() }) },
+          { grupo: 'Ações', rotulo: 'Sair da conta', icone: 'log-out', fn: () => sair() },
+        ]
+      : [{ grupo: 'Ações', rotulo: 'Novo perfil', icone: 'user-plus', fn: () => abrirFormPerfil() }]),
     { grupo: 'Ações', rotulo: 'Sincronizar dados', icone: 'refresh-cw', fn: () => carregarTudo() },
     { grupo: 'Ações', rotulo: `Usar tema ${proximoTema}`, icone: proximoTema === 'escuro' ? 'moon' : 'sun', fn: () => definirTema(proximoTema) },
     { grupo: 'Ir para', rotulo: 'Hoje', icone: 'calendar-check', atalho: 'G H', fn: () => navegar('hoje') },

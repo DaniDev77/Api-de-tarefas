@@ -4,7 +4,7 @@
 export class ApiError extends Error {
   /**
    * @param {string} mensagem
-   * @param {{ status?: number, tipo?: 'rede'|'timeout'|'validacao'|'nao-encontrado'|'servidor', campos?: Record<string,string>, detalhe?: string }} info
+   * @param {{ status?: number, tipo?: 'rede'|'timeout'|'validacao'|'nao-encontrado'|'sessao'|'limite'|'servidor', campos?: Record<string,string>, detalhe?: string }} info
    */
   constructor(mensagem, { status = 0, tipo = 'servidor', campos = {}, detalhe = '' } = {}) {
     super(mensagem);
@@ -49,6 +49,11 @@ function construirErro(status, corpo) {
     }
     return new ApiError('A API recusou os dados. Confira os campos destacados.', { status, tipo: 'validacao', campos });
   }
+  // sem login, sessão vencida ou senha errada: Unauthorized("...") traz o texto; sem token, vem vazio
+  if (status === 401) {
+    return new ApiError(typeof corpo === 'string' && corpo.trim() ? corpo.trim() : 'Entre na sua conta para continuar.', { status, tipo: 'sessao' });
+  }
+  if (status === 429) return new ApiError('Muitas tentativas seguidas. Espere um minuto e tente de novo.', { status, tipo: 'limite' });
   // NotFound("Tarefa nao encontrada.") chega como texto puro
   if (status === 404) {
     const texto = typeof corpo === 'string' && corpo.trim() ? corpo.trim() : 'Registro não encontrado.';
@@ -67,15 +72,19 @@ function construirErro(status, corpo) {
 /**
  * @param {string} baseUrl ex.: https://localhost:7187/api
  * @param {string} caminho ex.: /Tarefa/3
+ * @param {{ metodo?: string, corpo?: any, timeout?: number, token?: string|null }} opcoes token = quem está conectado
  */
-export async function requisicao(baseUrl, caminho, { metodo = 'GET', corpo, timeout = 12000 } = {}) {
+export async function requisicao(baseUrl, caminho, { metodo = 'GET', corpo, timeout = 12000, token = null } = {}) {
   const controle = new AbortController();
   const timer = setTimeout(() => controle.abort(), timeout);
+  const headers = { Accept: 'application/json' };
+  if (corpo !== undefined) headers['Content-Type'] = 'application/json';
+  if (token) headers.Authorization = `Bearer ${token}`;
   let resposta;
   try {
     resposta = await fetch(baseUrl.replace(/\/+$/, '') + caminho, {
       method: metodo,
-      headers: corpo !== undefined ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
+      headers,
       body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
       signal: controle.signal,
     });

@@ -1,5 +1,7 @@
 // Estado global + ações. As telas só leem o estado e chamam ações; nunca falam direto com a API.
 // Atualizações otimistas: a tela muda na hora e, se a API recusar, volta ao estado anterior.
+// Conta: com a API que tem login (ContaController), cada pessoa entra com e-mail e senha e só vê a rotina dela.
+// Com a API antiga, continua a escolha de perfil. Quem decide é a resposta de GET /Conta/eu.
 // Hábitos: com a API nova, criar um hábito é UM pedido (POST /Habito) e a API gera a tarefa de cada
 // dia quando ele chega (POST /Habito/gerar, chamado ao carregar e na virada do dia).
 // Com a API antiga (sem HabitoController), o app volta ao modo anterior: cria as tarefas das próximas
@@ -47,8 +49,24 @@ function lerFoco() {
 /** Quando o foco começou (ms). Um foco antigo, sem a hora guardada, usa a do item ou a duração. */
 const inicioDoFoco = (f, t) => f.iniciadoEm ?? t?.iniciadaEm?.getTime() ?? f.fimEm - f.duracaoMs;
 
+// ---- a sessão: o token que a API entregou ao entrar. Vale só para o endereço de API que o criou
+// (trocar o endereço em Ajustes nunca manda o token para outro servidor).
+function lerSessao(api) {
+  const s = ler('sessao', null);
+  return s?.token && s.api === api && s.expiraEm > Date.now() ? s : null;
+}
+let sessao = lerSessao(preferencias.apiUrl);
+
+function guardarSessao({ token, segundos }) {
+  sessao = { api: store.get().apiUrl, token, criadaEm: Date.now(), expiraEm: Date.now() + segundos * 1000 };
+  gravar('sessao', sessao);
+  gravar('jaEntrou', true); // da próxima vez, a tela abre em "Entrar"
+}
+
 export const store = criarStore({
-  fase: 'carregando', // carregando | pronto | erro
+  fase: 'carregando', // carregando | conta (precisa entrar) | pronto | erro
+  comConta: false, // a API tem login e alguém está conectado
+  avisoConta: '', // por que a tela de entrar apareceu ("Sua sessão terminou")
   erro: null,
   fonte: preferencias.fonte, // api | demo
   apiUrl: preferencias.apiUrl,
@@ -68,7 +86,13 @@ export const store = criarStore({
 let fonte = criarFonte(preferencias.fonte, preferencias.apiUrl);
 
 function criarFonte(tipo, url) {
-  return tipo === 'demo' ? criarFonteDemo() : criarFonteApi(url);
+  return tipo === 'demo' ? criarFonteDemo() : criarFonteApi(url, {
+    token: () => sessao?.token ?? null,
+    // uma resposta atrasada do token antigo não derruba quem acabou de entrar de novo
+    aoExpirar: (token) => {
+      if (sessao?.token === token) encerrarSessao('Sua sessão terminou. Entre de novo para continuar.');
+    },
+  });
 }
 
 export const fonteAtual = () => fonte;
@@ -117,8 +141,11 @@ export async function carregarTudo() {
   store.set(jaPronto ? { sincronizando: true } : { fase: 'carregando', erro: null, sincronizando: true });
   try {
     const de = somarDias(inicioDoDia(new Date()), -DIAS_HISTORICO);
+    // com login, a pessoa conectada é a única que existe para este navegador; sem login, a lista de perfis
+    const eu = fonte.conta ? await fonte.conta.eu() : null;
+    if (id !== cargaAtual) return;
     const [usuarios, categorias, tarefas, habitos] = await Promise.all([
-      fonte.usuarios.listar(),
+      eu ? [eu] : fonte.usuarios.listar(),
       fonte.categorias.listar(),
       fonte.tarefas.listar({ de }),
       fonte.habitos ? fonte.habitos.listar() : null,
@@ -128,7 +155,7 @@ export async function carregarTudo() {
     // tarefas com exclusão pendente (aguardando "Desfazer") continuam escondidas
     let visiveis = tarefas.filter((t) => !exclusoesPendentes.has(t.id));
     const atual = store.get();
-    const perfilId = usuarios.some((u) => u.id === atual.perfilId) ? atual.perfilId : usuarios.length === 1 ? usuarios[0].id : null;
+    const perfilId = eu ? eu.id : usuarios.some((u) => u.id === atual.perfilId) ? atual.perfilId : usuarios.length === 1 ? usuarios[0].id : null;
     if (suportaHabitos && perfilId) {
       try {
         visiveis = mesclar(visiveis, await gerarPauta(perfilId));
@@ -137,13 +164,19 @@ export async function carregarTudo() {
       }
       if (id !== cargaAtual) return;
     }
-    store.set({ fase: 'pronto', erro: null, usuarios, categorias, tarefas: visiveis, habitos: habitos ?? [], suportaHabitos, sincronizadoEm: new Date(), sincronizando: false });
+    store.set({ fase: 'pronto', erro: null, comConta: Boolean(eu), avisoConta: '', ...(eu ? { perfilId } : {}), usuarios, categorias, tarefas: visiveis, habitos: habitos ?? [], suportaHabitos, sincronizadoEm: new Date(), sincronizando: false });
     // um foco que acabou com o app fechado é concluído agora, com a hora em que o tempo acabou
     agendarFimDoFoco();
     const s = store.get();
     if (!s.usuarios.some((u) => u.id === s.perfilId) && s.usuarios.length === 1) definirPerfil(s.usuarios[0].id);
+    if (eu) renovarSessao();
   } catch (erro) {
     if (id !== cargaAtual) return;
+    // a API pede login e não há sessão neste navegador (com sessão vencida, encerrarSessao já cuidou)
+    if (erro?.status === 401) {
+      if (store.get().fase !== 'conta') encerrarSessao('');
+      return;
+    }
     if (jaPronto) {
       store.set({ sincronizando: false });
       // uma sincronização em segundo plano que falha não mostra mensagem crua do navegador
@@ -153,6 +186,73 @@ export async function carregarTudo() {
     store.set({ fase: 'erro', erro, sincronizando: false });
   }
 }
+
+// ---------------------------------------------------------------- conta
+
+/** Volta para a tela de entrar e esquece os dados da pessoa. `aviso` explica o motivo (vazio = ela saiu). */
+function encerrarSessao(aviso) {
+  cargaAtual++; // uma carga em andamento não pode mais mostrar os dados
+  sessao = null;
+  remover('sessao');
+  diaGerado = null;
+  fecharAvisoDoFim();
+  document.querySelectorAll('dialog[open] [data-fechar]').forEach((b) => b.click());
+  store.set({ fase: 'conta', comConta: false, avisoConta: aviso, erro: null, perfilId: null, usuarios: [], categorias: [], tarefas: [], habitos: [], sincronizando: false });
+}
+
+/** Sair: o que estava esperando "Desfazer" é apagado agora, e o foco deste aparelho termina. */
+export function sair() {
+  efetivarExclusoesPendentes();
+  gravarFoco(null);
+  encerrarSessao('');
+}
+
+export async function entrar(dados) {
+  guardarSessao(await fonte.conta.entrar(dados));
+  store.set({ fase: 'carregando', avisoConta: '' });
+  await carregarTudo();
+}
+
+export async function criarConta(dados) {
+  guardarSessao(await fonte.conta.criar(dados));
+  store.set({ fase: 'carregando', avisoConta: '' });
+  await carregarTudo();
+  const s = store.get();
+  if (s.fase === 'pronto' && (s.habitos.length || s.tarefas.length)) toast('Conta criada. A sua rotina está toda aqui.', { tipo: 'sucesso', duracao: 7000 });
+}
+
+/** Apaga a conta e tudo que é dela no banco. */
+export async function excluirConta() {
+  const perfil = exigirPerfil();
+  try {
+    await fonte.usuarios.excluir(perfil.id);
+  } catch (e) {
+    return falhou(e, 'excluir a conta');
+  }
+  gravarFoco(null);
+  encerrarSessao('');
+  toast('Conta excluída', { tipo: 'sucesso' });
+}
+
+/** Quem usa o Pauta sempre não precisa entrar de novo: uma vez por dia o token é trocado por um novo. */
+function renovarSessao() {
+  if (!sessao || Date.now() - sessao.criadaEm < 86_400_000) return;
+  const antes = sessao;
+  fonte.conta.renovar().then((nova) => sessao === antes && guardarSessao(nova)).catch(() => {});
+}
+
+// entrou, saiu ou trocou de conta em outra aba: esta acompanha
+window.addEventListener('storage', (e) => {
+  if (e.key !== 'pauta:sessao' || store.get().fonte !== 'api') return;
+  const tinha = Boolean(sessao);
+  const nova = lerSessao(store.get().apiUrl);
+  if (!nova && tinha) return encerrarSessao('');
+  sessao = nova;
+  if (nova && (!tinha || store.get().fase === 'conta')) {
+    store.set({ fase: 'carregando' });
+    carregarTudo();
+  } else if (nova) carregarTudo(); // token renovado ou outra pessoa
+});
 
 /** Virou o dia com o app aberto (ou trocou o perfil): pede à API a pauta do dia. */
 export async function garantirPautaDeHoje() {
@@ -173,7 +273,8 @@ export async function garantirPautaDeHoje() {
 export function definirFonte(tipo) {
   gravar('fonte', tipo);
   fonte = criarFonte(tipo, store.get().apiUrl);
-  store.set({ fonte: tipo, perfilId: ler(`perfil:${tipo}`, null), fase: 'carregando', usuarios: [], categorias: [], tarefas: [] });
+  if (tipo === 'api') sessao = lerSessao(store.get().apiUrl);
+  store.set({ fonte: tipo, perfilId: ler(`perfil:${tipo}`, null), fase: 'carregando', comConta: false, avisoConta: '', usuarios: [], categorias: [], tarefas: [], habitos: [] });
   return carregarTudo();
 }
 
@@ -182,8 +283,9 @@ export function definirApiUrl(url) {
   gravar('apiUrl', limpa);
   store.set({ apiUrl: limpa });
   if (store.get().fonte === 'api') {
+    sessao = lerSessao(limpa);
     fonte = criarFonte('api', limpa);
-    store.set({ fase: 'carregando' });
+    store.set({ fase: 'carregando', comConta: false, avisoConta: '', usuarios: [], categorias: [], tarefas: [], habitos: [] });
     return carregarTudo();
   }
   return Promise.resolve();

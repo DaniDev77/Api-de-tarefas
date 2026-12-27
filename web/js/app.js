@@ -3,7 +3,7 @@ import { html, raw, render, morph } from './core/html.js';
 import { iniciarRoteador, navegar, lerRota } from './core/router.js';
 import { hora } from './core/format.js';
 import { APP, SINCRONIZAR_APOS_MS } from './config.js';
-import { store, carregarTudo, definirTema, efetivarExclusoesPendentes, perfilAtual, restanteFoco, focoAcabou, ouvirNotificacoesDoFoco } from './state.js';
+import { store, carregarTudo, definirTema, definirFonte, efetivarExclusoesPendentes, perfilAtual, restanteFoco, focoAcabou, ouvirNotificacoesDoFoco } from './state.js';
 import { indiceRotina, situacaoSerie, itensDoDia, resumoDia } from './domain/rotina.js';
 import { icone, marca } from './ui/icons.js';
 import { inicial } from './ui/pecas.js';
@@ -15,6 +15,7 @@ import { fecharMenu } from './ui/menu.js';
 import { abrirComandos } from './ui/comandos.js';
 import { menuPerfis } from './forms/perfil-form.js';
 import { desenharConexao } from './views/conexao.js';
+import { montarConta } from './views/conta.js';
 import { relogio } from './views/foco.js';
 import hoje from './views/hoje.js';
 import progresso from './views/progresso.js';
@@ -61,6 +62,7 @@ function habitosAcabando(s) {
 function estadoDados(s) {
   if (s.fonte === 'demo') return { classe: 'demo', texto: 'Modo demonstração' };
   if (s.fase === 'erro') return { classe: 'offline', texto: 'API sem resposta' };
+  if (s.fase === 'conta') return { classe: 'online', texto: 'API conectada' };
   if (s.fase === 'carregando') return { classe: 'carregando', texto: 'Conectando à API' };
   return { classe: 'online', texto: s.sincronizadoEm ? `API · atualizado ${hora(s.sincronizadoEm)}` : 'API conectada' };
 }
@@ -93,7 +95,7 @@ function desenharLateral(s) {
         ${perfil
           ? html`<button type="button" class="perfil-troca" data-trocar-perfil aria-haspopup="menu" aria-expanded="false">
               ${inicial(perfil.nome)}
-              <span class="perfil-troca__texto"><span class="perfil-troca__nome">${perfil.nome}</span><span class="perfil-troca__escopo">Rotina pessoal</span></span>
+              <span class="perfil-troca__texto"><span class="perfil-troca__nome">${perfil.nome}</span><span class="perfil-troca__escopo">${s.comConta ? perfil.email : 'Rotina pessoal'}</span></span>
               ${icone('chevron-down', { tamanho: 16 })}
             </button>`
           : ''}
@@ -158,7 +160,7 @@ function desenharFaixa(s) {
     faixa,
     html`<aside class="aviso" aria-label="Aviso do modo demonstração">
       <p>Modo demonstração: a rotina de exemplo fica só neste navegador.</p>
-      <a class="botao-texto" href="#/ajustes">Conectar à API</a>
+      <button type="button" class="botao-texto" data-sair-exemplo>Usar a minha conta</button>
     </aside>`
   );
 }
@@ -186,7 +188,10 @@ function desmontarTela() {
 
 function renderizar(s, { trocouRota = false } = {}) {
   const def = ROTAS[rota.nome];
-  document.title = `${def.titulo} | ${APP.nome}`;
+  // entrar e criar conta ocupam a janela toda, sem navegação (Ajustes continua acessível para trocar a API)
+  const naConta = s.fase === 'conta' && rota.nome !== 'ajustes';
+  $('[data-app]').classList.toggle('app--conta', naConta);
+  document.title = `${naConta ? 'Entrar' : def.titulo} | ${APP.nome}`;
   desenharLateral(s);
   desenharTopo(s);
   desenharAbas(s);
@@ -199,6 +204,16 @@ function renderizar(s, { trocouRota = false } = {}) {
       render(conteudo, esqueleto());
       tela = { nome: '__esqueleto' };
     }
+    return;
+  }
+  if (naConta) {
+    if (tela?.nome === '__conta') return tela.instancia.atualizar(s);
+    desmontarTela();
+    conteudo.replaceChildren();
+    const raiz = document.createElement('div');
+    raiz.className = 'tela-raiz';
+    conteudo.append(raiz);
+    tela = { nome: '__conta', instancia: montarConta(raiz, s) };
     return;
   }
   if (precisaDados && s.fase === 'erro') {
@@ -234,6 +249,7 @@ let prefixoG = 0;
 function aoTeclar(e) {
   const digitando = e.target.closest?.('input, textarea, select, [contenteditable="true"]');
   const modalAberto = document.querySelector('dialog[open]');
+  if (store.get().fase === 'conta') return; // sem conta, não há o que buscar nem para onde ir
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     if (!modalAberto) abrirComandos();
@@ -334,6 +350,7 @@ function iniciar() {
   document.addEventListener('click', (e) => {
     if (e.target.closest('[data-sincronizar]')) carregarTudo();
     if (e.target.closest('[data-abrir-busca]')) abrirComandos();
+    if (e.target.closest('[data-sair-exemplo]')) definirFonte('api');
     const troca = e.target.closest('[data-trocar-perfil]');
     if (troca) menuPerfis(troca);
     if (e.target.closest('[data-focar-adicao]')) {

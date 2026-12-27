@@ -105,8 +105,7 @@ const corpoHabito = (d, id = 0) => {
 };
 const chave = (d) => paraApi(meiaNoite(d)).slice(0, 10);
 
-function recurso(baseUrl, nome, normalizar, corpo) {
-  const r = (caminho, opcoes) => requisicao(baseUrl, caminho, opcoes);
+function recurso(r, nome, normalizar, corpo) {
   return {
     listar: async () => (await r(`/${nome}`)).map(normalizar),
     criar: async (dados) => normalizar(await r(`/${nome}`, { metodo: 'POST', corpo: corpo(dados) })),
@@ -118,17 +117,58 @@ function recurso(baseUrl, nome, normalizar, corpo) {
   };
 }
 
-export function criarFonteApi(baseUrl) {
-  const r = (caminho, opcoes) => requisicao(baseUrl, caminho, opcoes);
-  const tarefas = recurso(baseUrl, 'Tarefa', normalizarTarefa, corpoTarefa);
-  const habitos = recurso(baseUrl, 'Habito', normalizarHabito, corpoHabito);
+/**
+ * @param {string} baseUrl
+ * @param {{ token?: () => string|null, aoExpirar?: (token: string) => void }} sessao quem está conectado (state.js cuida disso)
+ */
+export function criarFonteApi(baseUrl, { token = () => null, aoExpirar = () => {} } = {}) {
+  /** Todo pedido leva o token. Se a API recusar um token que tínhamos, a sessão acabou. */
+  const r = async (caminho, opcoes) => {
+    const atual = token();
+    try {
+      return await requisicao(baseUrl, caminho, { ...opcoes, token: atual });
+    } catch (e) {
+      if (e?.status === 401 && atual) aoExpirar(atual);
+      throw e;
+    }
+  };
+  /** Entrar e criar conta vão sem token: um 401 aqui é senha errada, não sessão vencida. */
+  const conectar = async (caminho, corpo) => {
+    const x = await requisicao(baseUrl, caminho, { metodo: 'POST', corpo });
+    return { token: x.accessToken, segundos: Number(x.expiresIn) };
+  };
+  const tarefas = recurso(r, 'Tarefa', normalizarTarefa, corpoTarefa);
+  const habitos = recurso(r, 'Habito', normalizarHabito, corpoHabito);
   return {
     tipo: 'api',
     baseUrl,
-    /** Testa a conexão com uma chamada leve. */
-    testar: () => requisicao(baseUrl, '/Categoria', { timeout: 6000 }),
-    usuarios: recurso(baseUrl, 'Usuario', normalizarUsuario, corpoUsuario),
-    categorias: recurso(baseUrl, 'Categoria', normalizarCategoria, corpoCategoria),
+    /** Testa a conexão com uma chamada leve. "Entre na sua conta" (401) também é a API respondendo. */
+    testar: async () => {
+      try {
+        await requisicao(baseUrl, '/Categoria', { timeout: 6000 });
+      } catch (e) {
+        if (e?.status !== 401) throw e;
+      }
+    },
+    conta: {
+      /** Quem está conectado. null = a API ainda não tem login (o app usa os perfis, como antes). */
+      eu: async () => {
+        try {
+          return normalizarUsuario(await r('/Conta/eu'));
+        } catch (e) {
+          if (e?.status === 404 || e?.status === 405) return null;
+          throw e;
+        }
+      },
+      entrar: ({ email, senha }) => conectar('/Conta/entrar', { email: email.trim(), senha }),
+      criar: ({ nome, email, senha }) => conectar('/Conta/criar', { nome: nome.trim(), email: email.trim(), senha }),
+      renovar: async () => {
+        const x = await r('/Conta/renovar', { metodo: 'POST' });
+        return { token: x.accessToken, segundos: Number(x.expiresIn) };
+      },
+    },
+    usuarios: recurso(r, 'Usuario', normalizarUsuario, corpoUsuario),
+    categorias: recurso(r, 'Categoria', normalizarCategoria, corpoCategoria),
     tarefas: {
       ...tarefas,
       // ?de= limita o histórico carregado (uma API antiga ignora o filtro e devolve tudo)
