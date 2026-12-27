@@ -25,7 +25,7 @@ function linhaHabito(serie, chaveHoje, agora, destacado, indice) {
   return html`<li class="habito tom-${tomArea(serie.categoriaId)} habito--${sit.tipo}${destacado ? ' destaque' : ''}" data-key="${serie.chave}" data-chave="${serie.chave}">
     <button type="button" class="habito__corpo" data-editar="${serie.chave}">
       <span class="habito__nome">${serie.titulo}</span>
-      <span class="habito__quando">${R.textoPadrao(serie)}${bandeira(prioridadeDaSerie(serie))}${choques.length ? html`<span class="tag-choque">bate com ${choques[0].titulo}${choques.length > 1 ? ` e mais ${choques.length - 1}` : ''}</span>` : ''}</span>
+      <span class="habito__quando">${R.textoPadrao(serie)}${bandeira(prioridadeDaSerie(serie))}${choques.length ? html`<span class="tag-choque">mesmo horário de ${choques[0].titulo}${choques.length > 1 ? ` e mais ${choques.length - 1}` : ''}</span>` : ''}</span>
     </button>
     <span class="habito__seq">${seq.atual ? textoSequencia(seq.atual, serie.unidade) : html`<span class="cinza">—</span>`}</span>
     <span class="habito__ate habito__ate--${sit.tipo}">${sit.texto}</span>

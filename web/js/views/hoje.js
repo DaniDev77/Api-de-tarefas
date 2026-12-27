@@ -2,7 +2,7 @@
 // - a saudação diz o fato do dia;
 // - a semana mostra, em anéis, quanto de cada dia foi feito (e troca o dia);
 // - o Ritmo do dia põe cada item no seu horário, com a linha do agora;
-// - se dois itens batem no mesmo horário, um aviso diz qual ceder (o de prioridade menor) e para onde;
+// - duas coisas no mesmo horário: um aviso no alto e a pergunta "qual delas muda?" (ui/conflito.js);
 // - a lista, por horário (manhã, tarde e noite) ou por prioridade, é onde se marca (segurando o botão); os hábitos sem horário
 //   (lembretes) ficam numa seção própria no topo; dias futuros mostram os itens previstos dos hábitos;
 // - ao lado: o que fazer agora, os compromissos avulsos e as sequências.
@@ -13,10 +13,10 @@ import { ler, gravar } from '../core/storage.js';
 import { STATUS, estaAberta, estaFeita, foiPulada, tomArea, ORDEM_PRIORIDADE, PRIORIDADE_INFO } from '../domain/enums.js';
 import * as R from '../domain/rotina.js';
 import * as A from '../domain/agenda.js';
-import { store, perfilAtual, mudarStatus, adiarItem, moverItem, mudarPrioridade, excluirTarefa, encerrarFoco, restanteFoco, focoAcabou } from '../state.js';
+import { store, perfilAtual, mudarStatus, adiarItem, mudarPrioridade, excluirTarefa, encerrarFoco, restanteFoco, focoAcabou } from '../state.js';
 import { icone } from '../ui/icons.js';
 import { anel, ponto, contagem, textoSequencia, bandeira } from '../ui/pecas.js';
-import { rotuloVaga } from '../ui/choque.js';
+import { conflitosDoDia, avisoConflito, abrirConflito, conferirConflito, EVENTO_CONFLITO } from '../ui/conflito.js';
 import { abrirMenu } from '../ui/menu.js';
 import { ligarSegurar } from '../ui/segurar.js';
 import { toast } from '../ui/toast.js';
@@ -33,7 +33,7 @@ const diaDaQuery = (q) => R.diaDaChave(q?.dia) ?? inicioDoDia(new Date());
 
 // ------------------------------------------------------------------ peças da tela
 
-function cabecalho(perfil, dia, r, ehHoje, agora, choques) {
+function cabecalho(perfil, dia, r, ehHoje, agora) {
   const primeiroNome = perfil.nome.trim().split(/\s+/)[0];
   const quando = capitalizar(dataCompleta(dia));
   let titulo;
@@ -54,7 +54,7 @@ function cabecalho(perfil, dia, r, ehHoje, agora, choques) {
   }
   return html`<header class="saudacao" data-key="saudacao">
     <h1 class="saudacao__h1">${titulo}</h1>
-    <p class="saudacao__sub">${sub}${choques ? html` · <button type="button" class="botao-texto saudacao__choque" data-ver-choque>${plural(choques, 'choque de horário', 'choques de horário')}</button>` : ''}${ehHoje ? '' : html` · <a class="botao-texto" href="#/hoje">Voltar para hoje</a>`}</p>
+    <p class="saudacao__sub">${sub}${ehHoje ? '' : html` · <a class="botao-texto" href="#/hoje">Voltar para hoje</a>`}</p>
   </header>`;
 }
 
@@ -129,50 +129,13 @@ function ritmo(todos, r, ehHoje, agora) {
   </section>`;
 }
 
-// ---- choques de horário: o que a pessoa mandou "deixar assim" não volta a aparecer
-const choquesAceitos = () => new Set(ler('choquesAceitos', []));
-function aceitarChoque(chave) {
-  const hoje = R.chaveDia(new Date());
-  // guarda só de hoje em diante (a chave começa pelo dia)
-  gravar('choquesAceitos', [...choquesAceitos(), chave].filter((c) => c.slice(0, 10) >= hoje));
-}
-
-const lista = (nomes) => (nomes.length > 1 ? `${nomes.slice(0, -1).join(', ')} e ${nomes.at(-1)}` : nomes[0]);
-
-/**
- * Cada choque pronto para a tela: quem muda, quem fica e para onde.
- * "Mudar o outro" (menu) inverte os papéis; só entre dois itens e se o outro puder mudar.
- */
-function prepararChoques(choques, trocados, indice, agora) {
-  return choques.map((c) => {
-    const [outro] = c.fica;
-    const podeInverter = c.fica.length === 1 && !outro.previsto && outro.status !== STATUS.EM_ANDAMENTO;
-    const inverter = podeInverter && trocados.has(c.chave);
-    const sai = inverter ? outro : c.sai;
-    const fica = inverter ? [c.sai] : c.fica;
-    return { chave: c.chave, sai, fica, podeInverter, vagas: sai.previsto ? [] : A.sugestoesPara(indice, sai, agora) };
-  });
-}
-
-/** A linha logo abaixo do item que deveria mudar: o motivo, a melhor sugestão e "Outras opções". */
-function linhaAjuste(c) {
-  const { sai, fica, vagas } = c;
-  const [outro] = fica;
-  const mesmo = +sai.dataLimite === +outro.dataLimite;
-  const importante = A.prioridadeDe(outro) > A.prioridadeDe(sai) ? ', que é mais importante' : '';
-  const nomes = lista(fica.map((t) => t.titulo));
-  const texto = mesmo ? `Mesmo horário de ${nomes}${importante}.` : `Bate com ${nomes} (${R.horaTexto(outro.dataLimite)} às ${R.horaTexto(A.terminaEm(outro))})${importante}.`;
-  const principal = vagas.length
-    ? html`<button type="button" class="botao botao--secundario botao--p" data-mover="${sai.id}" data-para="${vagas[0].getTime()}" aria-label="Mudar ${sai.titulo} para ${rotuloVaga(vagas[0], sai.dataLimite)}">Mudar para ${rotuloVaga(vagas[0], sai.dataLimite)}</button>`
-    : sai.previsto
-      ? ''
-      : html`<button type="button" class="botao botao--secundario botao--p" data-pular="${sai.id}">Pular hoje</button>`;
-  return html`<li class="ajuste-hora" data-key="ch${c.chave}" data-choque-dia>
-    <p class="ajuste-hora__texto">${texto}${!vagas.length && !sai.previsto ? ' O resto do dia está cheio.' : ''}</p>
-    <span class="ajuste-hora__acoes">
-      ${principal}
-      <button type="button" class="botao botao--fantasma botao--p" data-opcoes-choque="${c.chave}" aria-haspopup="menu" aria-expanded="false" aria-label="Outras opções para ${sai.titulo}">${sai.previsto ? 'Opções' : 'Outras opções'}</button>
-    </span>
+/** Abaixo do segundo item do conflito: com quem ele divide o horário e o caminho para resolver. */
+function linhaConflito(c) {
+  const nomes = c.fica.map((t) => t.titulo);
+  const junto = nomes.length > 1 ? `${nomes.slice(0, -1).join(', ')} e ${nomes.at(-1)}` : nomes[0];
+  return html`<li class="ajuste-hora" data-key="ch${c.chave}">
+    <p class="ajuste-hora__texto">${+c.sai.dataLimite === +c.fica[0].dataLimite ? 'Mesmo horário de' : 'Ao mesmo tempo que'} ${junto}</p>
+    <button type="button" class="botao botao--secundario botao--p" data-resolver="${c.chave}">Resolver</button>
   </li>`;
 }
 
@@ -250,9 +213,9 @@ function linhaItem(t, indice, ehHoje, agora, s, { porPrioridade, junto }) {
 // os hábitos sem horário vêm primeiro: valem o dia todo
 const SEM_HORARIO = { id: 'livre', rotulo: 'Sem horário' };
 
-function pauta(itens, indice, ehHoje, agora, s, dia, { ordem, choques }) {
+function pauta(itens, indice, ehHoje, agora, s, dia, { ordem, conflitos }) {
   const porPrioridade = ordem === 'prioridade';
-  const ajustes = new Map(choques.map((c) => [c.sai.id, c]));
+  const ajustes = new Map(conflitos.map((c) => [c.sai.id, c]));
   /** Vizinhos na lista que se chocam ficam ligados por um traço na margem. */
   const seChocam = (a, b) => Boolean(a && b) && (ajustes.get(a.id)?.fica.includes(b) || ajustes.get(b.id)?.fica.includes(a));
   const lembretes = itens.filter(R.ehLembrete);
@@ -293,7 +256,7 @@ function pauta(itens, indice, ehHoje, agora, s, dia, { ordem, choques }) {
                 const comAnterior = seChocam(g.itens[i - 1], t);
                 const junto = comProximo ? ' item--junto item--junto-segue' : comAnterior ? ' item--junto' : '';
                 const ajuste = ajustes.get(t.id);
-                return html`${linhaItem(t, indice, ehHoje, agora, s, { porPrioridade, junto: `${junto}${ajuste ? ' item--com-ajuste' : ''}` })}${ajuste ? linhaAjuste(ajuste) : ''}`;
+                return html`${linhaItem(t, indice, ehHoje, agora, s, { porPrioridade, junto: `${junto}${ajuste ? ' item--com-ajuste' : ''}` })}${ajuste ? linhaConflito(ajuste) : ''}`;
               })}
             </ul>
           </section>`;
@@ -437,8 +400,7 @@ export default {
     let abertosAntes = null;
     let chaveAntes = null;
     let ordem = ler('ordemPauta', 'horario') === 'prioridade' ? 'prioridade' : 'horario';
-    let choquesNaTela = [];
-    const trocados = new Set(); // choques em que a pessoa preferiu mudar o outro item
+    let conflitos = []; // itens no mesmo horário que esperam uma decisão
     const adicao = adicaoRapida({ dia: () => dia });
 
     const desenhar = (s) => {
@@ -456,18 +418,18 @@ export default {
       const ehHoje = chave === chaveHoje;
       const itens = R.itensDoDia(indice, dia);
       const r = R.resumoDia(itens, agora);
-      const aceitos = choquesAceitos();
-      choquesNaTela = prepararChoques(A.choquesDoDia(indice, dia, agora).filter((c) => !aceitos.has(c.chave)), trocados, indice, agora);
+      conflitos = conflitosDoDia(indice, dia, agora);
 
       morph(
         raiz,
         html`<div class="tela tela--hoje" data-key="hoje">
-          ${cabecalho(perfil, dia, r, ehHoje, agora, choquesNaTela.length)}
+          ${cabecalho(perfil, dia, r, ehHoje, agora)}
           ${semana(indice, dia, chaveHoje, agora)}
+          ${avisoConflito(conflitos)}
           <div class="hoje__grade" data-key="grade">
             <div class="hoje__principal" data-key="principal">
               ${ritmo(itens, r, ehHoje, agora)}
-              ${pauta(itens, indice, ehHoje, agora, s, dia, { ordem, choques: choquesNaTela })}
+              ${pauta(itens, indice, ehHoje, agora, s, dia, { ordem, conflitos })}
               ${adicao.html(s)}
             </div>
             <aside class="hoje__lado" aria-label="Agora e próximos" data-key="lado">
@@ -512,21 +474,10 @@ export default {
         gravar('ordemPauta', ordem);
         return desenhar(store.get());
       }
-      const mover = e.target.closest('[data-mover]');
-      if (mover) {
-        moverItem(Number(mover.dataset.mover), new Date(Number(mover.dataset.para))).catch(() => {});
-        return;
-      }
-      const opcoes = e.target.closest('[data-opcoes-choque]');
-      if (opcoes) {
-        const c = choquesNaTela.find((x) => x.chave === opcoes.dataset.opcoesChoque);
-        if (c) menuChoque(opcoes, c);
-        return;
-      }
-      if (e.target.closest('[data-ver-choque]')) {
-        const linha = raiz.querySelector('[data-choque-dia]');
-        linha?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-        linha?.querySelector('button')?.focus({ preventScroll: true });
+      const resolver = e.target.closest('[data-resolver]');
+      if (resolver) {
+        const c = conflitos.find((x) => x.chave === resolver.dataset.resolver);
+        if (c) abrirConflito(c);
         return;
       }
       const abrir = e.target.closest('[data-abrir]');
@@ -556,7 +507,7 @@ export default {
       }
       const adiar = e.target.closest('[data-adiar]');
       if (adiar) {
-        adiarItem(Number(adiar.dataset.adiar), 60).catch(() => {});
+        adiarItem(Number(adiar.dataset.adiar), 60).then(conferirConflito).catch(() => {});
         return;
       }
       const ir = e.target.closest('[data-ir]');
@@ -573,35 +524,6 @@ export default {
       void li.offsetWidth;
       li.classList.add('destaque');
       li.querySelector('.item__corpo')?.focus({ preventScroll: true });
-    }
-
-    /** Os outros horários livres, mudar o outro item, mudar o hábito de vez ou aceitar o choque. */
-    function menuChoque(ancora, c) {
-      const { sai, fica, vagas } = c;
-      const serie = sai.habitoId ? R.serieDe(R.indiceRotina(store.get().tarefas, sai.usuarioId, store.get().habitos), sai) : null;
-      const outras = vagas.slice(1);
-      abrirMenu(ancora, [
-        ...(outras.length ? [{ titulo: `Mudar ${sai.titulo} para` }, ...outras.map((d) => ({ rotulo: rotuloVaga(d, sai.dataLimite), icone: 'clock', acao: () => moverItem(sai.id, d).catch(() => {}) })), { separador: true }] : []),
-        ...(c.podeInverter
-          ? [{
-              rotulo: `Mudar ${fica[0].titulo}`,
-              icone: 'repeat-2',
-              acao: () => {
-                if (!trocados.delete(c.chave)) trocados.add(c.chave);
-                desenhar(store.get());
-              },
-            }]
-          : []),
-        ...(serie?.habito ? [{ rotulo: 'Mudar o hábito, todos os dias', icone: 'calendar', acao: () => navegar('rotina', { habito: serie.chave }) }] : []),
-        {
-          rotulo: 'Deixar assim',
-          icone: 'check',
-          acao: () => {
-            aceitarChoque(c.chave);
-            desenhar(store.get());
-          },
-        },
-      ]);
     }
 
     function menuItem(ancora, t) {
@@ -628,8 +550,8 @@ export default {
               ...(lembrete
                 ? []
                 : [
-                    { rotulo: 'Adiar 30 min', icone: 'clock-plus', acao: () => adiarItem(t.id, 30).catch(() => {}) },
-                    { rotulo: 'Adiar 1 hora', icone: 'clock-plus', acao: () => adiarItem(t.id, 60).catch(() => {}) },
+                    { rotulo: 'Adiar 30 min', icone: 'clock-plus', acao: () => adiarItem(t.id, 30).then(conferirConflito).catch(() => {}) },
+                    { rotulo: 'Adiar 1 hora', icone: 'clock-plus', acao: () => adiarItem(t.id, 60).then(conferirConflito).catch(() => {}) },
                   ]),
               { rotulo: 'Pular hoje', icone: 'skip-forward', acao: () => mudarStatus(t.id, STATUS.CANCELADA).catch(() => {}) },
             ]
@@ -655,6 +577,7 @@ export default {
     // um aviso saiu, foi silenciado ou anotado: o "próximo às" muda
     const aoMudarLembretes = () => desenhar(store.get());
     document.addEventListener('pauta:lembretes', aoMudarLembretes);
+    document.addEventListener(EVENTO_CONFLITO, aoMudarLembretes);
 
     return {
       aceitaQuery: true,
@@ -687,6 +610,7 @@ export default {
       destruir() {
         clearInterval(relogioMinuto);
         document.removeEventListener('pauta:lembretes', aoMudarLembretes);
+        document.removeEventListener(EVENTO_CONFLITO, aoMudarLembretes);
         desligarSegurar();
         adicao.destruir();
         boasVindas.sair();

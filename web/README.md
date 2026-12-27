@@ -104,7 +104,7 @@ Para mostrar a um cliente, abra direto `http://127.0.0.1:5500/index.html?demo`: 
 - **Sequência**: dias (ou vezes, para hábitos que não são diários) seguidos com tudo feito. Dia pulado não quebra a sequência.
 - **Constância**: feitos ÷ (feitos + não marcados), sem contar os pulados.
 - **Organizar por prioridade**: em Hoje, as abas "Horário" (manhã, tarde e noite) e "Prioridade" (de Urgente a Baixa) ficam à direita do primeiro grupo. A escolha fica guardada no navegador.
-- **Choque de horário**: dois itens em aberto se chocam quando um começa antes de o outro terminar (encostar não conta; lembretes não contam; item avulso ocupa a duração do título ou 30 min). O aviso aparece ao adicionar, nos detalhes, no formulário do hábito, em Hoje e na Rotina. Em Hoje, um traço na margem liga os dois itens e, logo abaixo do que deveria mudar, vem a melhor sugestão ("Mudar para 12:30") e "Outras opções": outros horários, mudar o outro item, mudar o hábito ou deixar assim. Nunca impede de salvar.
+- **Choque de horário**: dois itens em aberto se chocam quando um começa antes de o outro terminar (encostar não conta; lembretes não contam; item avulso ocupa a duração do título ou 30 min). O aviso aparece ao adicionar, nos detalhes, no formulário do hábito, em Hoje e na Rotina. Ao adicionar, adiar ou editar, a pergunta "Qual delas muda de horário?" abre sozinha, com a sugestão já marcada (Enter aceita). Quem fecha sem decidir encontra o aviso no alto de Hoje, com o botão "Resolver"; "Deixar assim" dispensa de vez. Nunca impede de salvar.
 - **Quem cede**: fica o item em foco; depois, o de prioridade maior; no empate, o compromisso avulso fica e o hábito cede; por fim, fica quem começa antes.
 - **Horários sugeridos**: livres entre o "Acordar" e o "Dormir" do dia (ou das 7h às 22h). Alta e Urgente preferem antecipar, Baixa prefere esperar, Média pega o mais perto. Num dia cheio, o avulso recebe um horário do dia seguinte. Mudar pelo aviso vale só para aquele dia.
 - **Avisos** (água e outros hábitos sem horário): com o app aberto, a cada N minutos que a pessoa escolhe no hábito (de 5 a 720), dentro da janela de Ajustes → Lembretes (padrão das 8h às 22h). O intervalo conta do último aviso ou do último "Bebi". Continuam depois de marcar (água se bebe o dia todo); param com "Silenciar hoje" ou "Pular hoje". Com o app em segundo plano, vão também como notificação do sistema, com os botões "Bebi" e "Silenciar hoje".
@@ -171,7 +171,7 @@ web/
     │   ├── agenda.js       choques de horário, quem cede e horários livres (funções puras)
     │   └── frase.js        leitura das frases da adição rápida
     ├── ui/                 ícones, diálogo, menu, notificação (toast.js), fundo (fundo.js + agua.js, o shader da água),
-    │                       notificações do sistema (notificar.js), lembretes, figuras, dica, paleta, "segure para marcar"
+    │                       notificações do sistema (notificar.js), lembretes, conflito (a pergunta de mesmo horário), choque (o aviso dos formulários), figuras, dica, paleta, "segure para marcar"
     ├── forms/              detalhes do item, hábito, área e perfil
     ├── vendor/charts.js    gráficos em SVG (da taste-skill)
     └── views/              hoje, adicao, boas-vindas, progresso, rotina, foco, ajustes, conexao

@@ -15,6 +15,7 @@ import { tomArea, ORDEM_PRIORIDADE, PRIORIDADE_INFO } from '../domain/enums.js';
 import { store, perfilAtual, habitoTemPrioridade, criarItem, criarHabito, garantirArea } from '../state.js';
 import { icone } from '../ui/icons.js';
 import { avisoChoque, comoChoque } from '../ui/choque.js';
+import { conferirConflito } from '../ui/conflito.js';
 
 const EXEMPLOS = ['beber água a cada 40 min', 'acordar 6h30 dias úteis', 'academia 18h seg qua sex', 'dentista amanhã 14h'];
 
@@ -182,17 +183,19 @@ export function adicaoRapida({ dia }) {
     }
     enviando = true;
     atualizarLeitura();
+    let novo = null; // o item que entrou na pauta
     try {
       let categoriaId = p.categoriaId;
       if (!categoriaId) categoriaId = (await garantirArea('Geral', 'Itens sem uma área específica.')).id;
       if (p.habito) {
-        await criarHabito({ titulo: p.titulo, categoriaId, prioridade: p.prioridade, ...p.habito });
+        const habito = await criarHabito({ titulo: p.titulo, categoriaId, prioridade: p.prioridade, ...p.habito });
+        if (habito) novo = store.get().tarefas.find((t) => t.habitoId === habito.id) ?? null;
       } else {
         for (const h of p.horarios) {
           const m = minutosDeTexto(h);
           const d = p.diaBase;
           const quando = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(m / 60), m % 60);
-          await criarItem(
+          novo = await criarItem(
             { titulo: p.titulo, categoriaId, prioridade: p.prioridade, dataLimite: quando },
             { mensagem: `${p.titulo} na pauta de ${quandoTexto(quando)}, ${h}` }
           );
@@ -207,6 +210,8 @@ export function adicaoRapida({ dia }) {
       atualizarLeitura();
       form.texto.focus();
     }
+    // caiu em cima de outra coisa: pergunta na hora qual das duas muda
+    conferirConflito(novo);
   }
 
   return {

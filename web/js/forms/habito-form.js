@@ -135,7 +135,7 @@ export function abrirFormHabito({ serie = null, sugestao = null } = {}) {
       <div class="segmentos" role="radiogroup" aria-label="Prioridade">
         ${[...ORDEM_PRIORIDADE].reverse().map((p) => html`<label class="segmento"><input type="radio" name="prioridade" value="${p}" ${p === prioridade ? 'checked' : ''} ${guardaPrioridade ? '' : 'disabled'}><span>${PRIORIDADE_INFO[p].rotulo}</span></label>`)}
       </div>
-      <p class="campo__ajuda">${guardaPrioridade ? 'Num choque de horário, o mais importante fica e o outro recebe a sugestão de mudar.' : 'A sua API ainda não guarda a prioridade dos hábitos. Dá para mudar a de cada item, na tela Hoje.'}</p>
+      <p class="campo__ajuda">${guardaPrioridade ? 'Se duas coisas caírem no mesmo horário, o Pauta sugere mudar a menos importante.' : 'A sua API ainda não guarda a prioridade dos hábitos. Dá para mudar a de cada item, na tela Hoje.'}</p>
       <p class="campo__erro" id="erro-prioridade" hidden></p>
     </fieldset>
 

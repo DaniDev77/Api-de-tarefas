@@ -10,6 +10,7 @@ import { abrirModal } from '../ui/modal.js';
 import { icone } from '../ui/icons.js';
 import { ponto } from '../ui/pecas.js';
 import { avisoChoque, comoChoque } from '../ui/choque.js';
+import { conferirConflito } from '../ui/conflito.js';
 import { navegar } from '../core/router.js';
 import { mostrarErros, limparErros, ligarContadores, ligarAtalhoEnvio, estadoEnviando } from './campos.js';
 
@@ -234,6 +235,7 @@ export function abrirDetalhesItem(tarefa) {
         try {
           const salva = await atualizarTarefa(tarefa.id, dados);
           fechar(salva);
+          if (salva && +salva.dataLimite !== +tarefa.dataLimite) setTimeout(() => conferirConflito(salva), 200);
         } catch (erro) {
           estadoEnviando(form, false);
           mostrarErros(form, erro.campos ?? {}, erro.message);
