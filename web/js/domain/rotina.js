@@ -309,7 +309,7 @@ export function indiceRotina(tarefas, usuarioId, habitos = [], agora = new Date(
         dataLimite: inicio,
         fim,
         status: STATUS.A_FAZER,
-        prioridade: 2,
+        prioridade: h.prioridade ?? 2,
         usuarioId: h.usuarioId,
         categoriaId: h.categoriaId,
         habitoId: h.id,
@@ -371,12 +371,15 @@ export function resumoDia(itens, agora = new Date()) {
   const validos = itens.filter((t) => !foiPulada(t));
   const feitos = validos.filter(estaFeita);
   const abertos = validos.filter(estaAberta);
-  const atrasados = abertos.filter((t) => passouDoHorario(t, agora));
+  // com mais de um candidato, o mais importante vem primeiro (empate: o horário)
+  const porImportancia = (a, b) => (b.prioridade ?? 2) - (a.prioridade ?? 2) || a.dataLimite - b.dataLimite;
+  const atrasados = abertos.filter((t) => passouDoHorario(t, agora)).sort(porImportancia);
   const andamento = abertos.find((t) => t.status === STATUS.EM_ANDAMENTO) ?? null;
   const comHorario = abertos.filter((t) => !ehLembrete(t));
   // na hora: já começou e ainda não terminou (hábito com início e fim)
-  const naHora = comHorario.find((t) => t.fim && t.dataLimite <= agora && agora < t.fim) ?? null;
-  const proximo = comHorario.find((t) => t.dataLimite >= agora) ?? null;
+  const naHora = comHorario.filter((t) => t.fim && t.dataLimite <= agora && agora < t.fim).sort(porImportancia)[0] ?? null;
+  const futuros = comHorario.filter((t) => t.dataLimite >= agora);
+  const proximo = futuros.filter((t) => +t.dataLimite === +futuros[0].dataLimite).sort(porImportancia)[0] ?? null;
   const lembretes = abertos.filter(ehLembrete);
   return { total: validos.length, feitos: feitos.length, abertos: abertos.length, atrasados, andamento, naHora, proximo, lembretes, pulados: itens.length - validos.length };
 }

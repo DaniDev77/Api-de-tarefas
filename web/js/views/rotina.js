@@ -4,8 +4,9 @@ import { html, morph } from '../core/html.js';
 import { diaMes, plural, normalizar, diaSemanaCurto } from '../core/format.js';
 import { tomArea } from '../domain/enums.js';
 import * as R from '../domain/rotina.js';
+import { choquesDaRegra, prioridadeDaSerie } from '../domain/agenda.js';
 import { store, perfilAtual, estenderHabito, encerrarHabito, tirarPrazo } from '../state.js';
-import { tituloTela, ponto, textoSequencia } from '../ui/pecas.js';
+import { tituloTela, ponto, textoSequencia, bandeira } from '../ui/pecas.js';
 import { icone } from '../ui/icons.js';
 import { abrirMenu } from '../ui/menu.js';
 import { confirmar } from '../ui/modal.js';
@@ -16,13 +17,15 @@ import { SEMANAS_PADRAO } from '../config.js';
 
 const situacao = (serie, agora) => R.situacaoSerie(serie, agora);
 
-function linhaHabito(serie, chaveHoje, agora, destacado) {
+function linhaHabito(serie, chaveHoje, agora, destacado, indice) {
+  const h = serie.habito;
+  const choques = h?.ativo && h.horaInicio ? choquesDaRegra(indice, h, { ignorarSerie: serie.chave, agora }).filter((c) => c.recorrente) : [];
   const seq = R.sequencias(serie, chaveHoje);
   const sit = situacao(serie, agora);
   return html`<li class="habito tom-${tomArea(serie.categoriaId)} habito--${sit.tipo}${destacado ? ' destaque' : ''}" data-key="${serie.chave}" data-chave="${serie.chave}">
     <button type="button" class="habito__corpo" data-editar="${serie.chave}">
       <span class="habito__nome">${serie.titulo}</span>
-      <span class="habito__quando">${R.textoPadrao(serie)}</span>
+      <span class="habito__quando">${R.textoPadrao(serie)}${bandeira(prioridadeDaSerie(serie))}${choques.length ? html`<span class="tag-choque">bate com ${choques[0].titulo}${choques.length > 1 ? ` e mais ${choques.length - 1}` : ''}</span>` : ''}</span>
     </button>
     <span class="habito__seq">${seq.atual ? textoSequencia(seq.atual, serie.unidade) : html`<span class="cinza">—</span>`}</span>
     <span class="habito__ate habito__ate--${sit.tipo}">${sit.texto}</span>
@@ -77,7 +80,7 @@ export default {
       const acabando = series.filter((sr) => situacao(sr, agora).tipo === 'acabando');
       const ativos = series.filter((sr) => situacao(sr, agora).tipo !== 'encerrado');
       const porArea = s.categorias
-        .map((c) => ({ area: c, series: series.filter((sr) => sr.categoriaId === c.id).sort((a, b) => (situacao(a, agora).tipo === 'encerrado') - (situacao(b, agora).tipo === 'encerrado') || a.padrao.horarios[0]?.localeCompare(b.padrao.horarios[0] ?? '') || 0) }))
+        .map((c) => ({ area: c, series: series.filter((sr) => sr.categoriaId === c.id).sort((a, b) => (situacao(a, agora).tipo === 'encerrado') - (situacao(b, agora).tipo === 'encerrado') || prioridadeDaSerie(b) - prioridadeDaSerie(a) || a.padrao.horarios[0]?.localeCompare(b.padrao.horarios[0] ?? '') || 0) }))
         .sort((a, b) => b.series.length - a.series.length || a.area.nome.localeCompare(b.area.nome, 'pt-BR'));
 
       const sub = series.length
@@ -114,7 +117,7 @@ export default {
                 </div>
                 ${lista.length
                   ? html`<div class="habitos-cab" aria-hidden="true"><span>Hábito</span><span>Sequência</span><span>Prazo</span></div>
-                      <ul class="habitos">${lista.map((sr) => linhaHabito(sr, chaveHoje, agora, destacar === sr.chave))}</ul>`
+                      <ul class="habitos">${lista.map((sr) => linhaHabito(sr, chaveHoje, agora, destacar === sr.chave, indice))}</ul>`
                   : html`<p class="painel__vazio">Nenhum hábito nesta área.</p>`}
               </section>`
             )}

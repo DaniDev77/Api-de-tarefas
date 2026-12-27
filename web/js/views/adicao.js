@@ -2,15 +2,19 @@
 // horário, dias e área. Enquanto digita, a leitura aparece embaixo para conferir antes de salvar.
 // Com dias da semana vira um hábito; sem, é um item do dia escolhido.
 // Hábito com um horário: começa nele e termina pela duração do título ("Ler 20 min") ou em 30 min.
+// Prioridade: "urgente", "prioridade alta" ou pelo seletor. Se o horário já está ocupado, avisa e
+// oferece os livres; sem horário na frase, já sugere um livre.
 // Hábito sem horário, ou com vários ("água 4x ao dia"): lembrete do dia todo, com aviso no intervalo.
 import { html, render } from '../core/html.js';
 import { inicioDoDia, dataCompleta, diaMes, diferencaDias, capitalizar, somarDias } from '../core/format.js';
 import { ler } from '../core/storage.js';
 import { lerFrase } from '../domain/frase.js';
-import { textoDias, textoFaixa, minutosDeTexto, textoDeMinutos, chaveDia, fimSugerido, intervaloEntre } from '../domain/rotina.js';
-import { tomArea } from '../domain/enums.js';
-import { store, criarItem, criarHabito, garantirArea } from '../state.js';
+import { textoDias, textoFaixa, minutosDeTexto, textoDeMinutos, horaTexto, chaveDia, fimSugerido, intervaloEntre, indiceRotina, duracaoDoTitulo } from '../domain/rotina.js';
+import * as A from '../domain/agenda.js';
+import { tomArea, ORDEM_PRIORIDADE, PRIORIDADE_INFO } from '../domain/enums.js';
+import { store, perfilAtual, habitoTemPrioridade, criarItem, criarHabito, garantirArea } from '../state.js';
 import { icone } from '../ui/icons.js';
+import { avisoChoque, comoChoque } from '../ui/choque.js';
 
 const EXEMPLOS = ['beber água a cada 40 min', 'acordar 6h30 dias úteis', 'academia 18h seg qua sex', 'dentista amanhã 14h'];
 
@@ -31,6 +35,8 @@ const quandoTexto = (d, agora = new Date()) => {
 
 export function adicaoRapida({ dia }) {
   let areaEscolhida = null; // a pessoa trocou a área na leitura
+  let prioridadeEscolhida = null; // idem, a prioridade
+  let horarioEscolhido = null; // clicou num horário livre
   let form = null;
   let enviando = false;
 
@@ -40,7 +46,11 @@ export function adicaoRapida({ dia }) {
     const agora = new Date();
     const p = lerFrase(texto, { categorias: s.categorias, agora });
     const diaBase = p.data ?? dia();
-    const horarios = p.horarios.length ? p.horarios : [horarioPadrao(diaBase, agora)];
+    const prioridade = prioridadeEscolhida ?? p.prioridade ?? 2;
+    const perfil = perfilAtual(s);
+    const indice = perfil ? indiceRotina(s.tarefas, perfil.id, s.habitos) : null;
+    if (horarioEscolhido) p.horarios = [horarioEscolhido];
+    const horarios = p.horarios.length ? p.horarios : [horarioLivre(indice, p.titulo, diaBase, prioridade, agora)];
     const ultima = ler('ultimaArea');
     const categoriaId = areaEscolhida ?? p.categoriaId ?? (s.categorias.some((c) => c.id === ultima) ? ultima : s.categorias[0]?.id ?? null);
     let habito = null;
@@ -57,7 +67,43 @@ export function adicaoRapida({ dia }) {
         dataFim: p.semanas ? somarDias(dataInicio, p.semanas * 7 - 1) : null,
       };
     }
-    return { ...p, diaBase, horarios, horarioSugerido: !p.horarios.length, categoriaId, habito };
+    const lido = { ...p, prioridade, diaBase, horarios, horarioSugerido: !p.horarios.length, categoriaId, habito };
+    return { ...lido, ...conferirHorario(indice, lido, agora) };
+  }
+
+  /** Sem horário na frase: a próxima hora cheia (ou 9h); se ela estiver ocupada, o livre mais perto. */
+  function horarioLivre(indice, titulo, dia, prioridade, agora) {
+    const padrao = horarioPadrao(dia, agora);
+    if (!indice) return padrao;
+    const x = intervaloDoItem(titulo, dia, padrao);
+    if (!A.choquesDoIntervalo(indice, x).length) return padrao;
+    const [vaga] = A.horariosVagos(indice, { dia, duracao: x.duracao, preferido: minutosDeTexto(padrao), prioridade, agora, quantos: 1 });
+    return vaga ? horaTexto(vaga) : padrao;
+  }
+
+  function intervaloDoItem(titulo, dia, hhmm) {
+    const m = minutosDeTexto(hhmm);
+    const duracao = duracaoDoTitulo(titulo) ?? A.DURACAO_PADRAO;
+    const inicio = new Date(dia.getFullYear(), dia.getMonth(), dia.getDate(), Math.floor(m / 60), m % 60);
+    return { titulo, inicio, fim: new Date(inicio.getTime() + duracao * 60_000), duracao };
+  }
+
+  /** O que já ocupa o horário lido e os horários livres para trocar. */
+  function conferirHorario(indice, p, agora) {
+    const nada = { choques: [], vagas: [], duracao: 0 };
+    if (!indice || !p.titulo) return nada;
+    if (p.habito) {
+      if (!p.habito.horaInicio) return nada;
+      const regra = { ...p.habito, titulo: p.titulo };
+      const choques = A.choquesDaRegra(indice, regra, { agora });
+      return choques.length ? { choques, duracao: A.duracaoEntre(regra.horaInicio, regra.horaFim), vagas: A.vagasDaRegra(indice, regra, { prioridade: p.prioridade, agora }).map(textoDeMinutos) } : nada;
+    }
+    if (p.horarios.length !== 1) return nada;
+    const x = intervaloDoItem(p.titulo, p.diaBase, p.horarios[0]);
+    const choques = x.fim > agora ? A.choquesDoIntervalo(indice, x).map(comoChoque) : [];
+    return choques.length
+      ? { choques, duracao: x.duracao, vagas: A.horariosVagos(indice, { dia: p.diaBase, duracao: x.duracao, preferido: minutosDeTexto(p.horarios[0]), prioridade: p.prioridade, agora }).map(horaTexto) }
+      : nada;
   }
 
   function leitura(texto) {
@@ -79,6 +125,7 @@ export function adicaoRapida({ dia }) {
       pedacos.push(html`<span class="leitura__peca">${icone('clock', { tamanho: 14 })}${p.horarios.join(', ')}${p.horarioSugerido ? ' (sugerido)' : ''}</span>`);
     }
     const area = s.categorias.find((c) => c.id === p.categoriaId);
+    const comPrioridade = !p.habito || habitoTemPrioridade(s);
     return html`<div class="leitura">
       <span class="leitura__titulo">${p.titulo || 'Sem título'}</span>
       ${pedacos}
@@ -91,7 +138,29 @@ export function adicaoRapida({ dia }) {
             : html`<option value="">Geral (nova área)</option>`}
         </select>
       </label>
-    </div>`;
+      ${comPrioridade
+        ? html`<label class="leitura__peca leitura__area leitura__prioridade leitura__prioridade--${p.prioridade}">
+            ${icone('flag', { tamanho: 14 })}
+            <select data-prioridade-adicao aria-label="Prioridade">
+              ${ORDEM_PRIORIDADE.map((n) => html`<option value="${n}" ${n === p.prioridade ? 'selected' : ''}>${PRIORIDADE_INFO[n].rotulo}</option>`)}
+            </select>
+          </label>`
+        : ''}
+    </div>
+    ${avisoChoque({
+      choques: p.choques,
+      prioridade: p.prioridade,
+      duracao: p.duracao,
+      inicio: p.habito?.horaInicio ?? p.horarios[0],
+      vagas: p.vagas.map((h) => ({ valor: h, rotulo: h })),
+      semEspaco: p.habito ? 'em todos esses dias' : 'nesse dia',
+    })}`;
+  }
+
+  function esquecerEscolhas() {
+    areaEscolhida = null;
+    prioridadeEscolhida = null;
+    horarioEscolhido = null;
   }
 
   function atualizarLeitura() {
@@ -117,20 +186,20 @@ export function adicaoRapida({ dia }) {
       let categoriaId = p.categoriaId;
       if (!categoriaId) categoriaId = (await garantirArea('Geral', 'Itens sem uma área específica.')).id;
       if (p.habito) {
-        await criarHabito({ titulo: p.titulo, categoriaId, ...p.habito });
+        await criarHabito({ titulo: p.titulo, categoriaId, prioridade: p.prioridade, ...p.habito });
       } else {
         for (const h of p.horarios) {
           const m = minutosDeTexto(h);
           const d = p.diaBase;
           const quando = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(m / 60), m % 60);
           await criarItem(
-            { titulo: p.titulo, categoriaId, dataLimite: quando },
+            { titulo: p.titulo, categoriaId, prioridade: p.prioridade, dataLimite: quando },
             { mensagem: `${p.titulo} na pauta de ${quandoTexto(quando)}, ${h}` }
           );
         }
       }
       form.texto.value = '';
-      areaEscolhida = null;
+      esquecerEscolhas();
     } catch {
       /* o erro já apareceu numa notificação; o texto fica para tentar de novo */
     } finally {
@@ -162,17 +231,27 @@ export function adicaoRapida({ dia }) {
       atualizarLeitura();
       form.addEventListener('input', (e) => {
         if (e.target.name === 'texto') {
-          areaEscolhida = null;
+          esquecerEscolhas();
           atualizarLeitura();
         }
       });
       form.addEventListener('change', (e) => {
+        if (e.target.matches('[data-prioridade-adicao]')) {
+          prioridadeEscolhida = Number(e.target.value) || null;
+          atualizarLeitura();
+        }
         if (e.target.matches('[data-area-adicao]')) {
           areaEscolhida = Number(e.target.value) || null;
           atualizarLeitura();
         }
       });
       form.addEventListener('click', (e) => {
+        const vaga = e.target.closest('[data-vaga]');
+        if (vaga) {
+          horarioEscolhido = vaga.dataset.vaga;
+          atualizarLeitura();
+          form.texto.focus();
+        }
         const ex = e.target.closest('[data-exemplo]');
         if (!ex) return;
         form.texto.value = capitalizar(ex.dataset.exemplo);

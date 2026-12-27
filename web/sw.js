@@ -1,7 +1,7 @@
 // Service worker: deixa o Pauta abrir sem internet (a moldura do app fica guardada no aparelho).
 // Estratégia "rede primeiro": com internet, sempre a versão mais nova dos arquivos; sem, a guardada.
 // As chamadas à API (outro endereço) nunca passam pelo cache: os dados vêm sempre do banco.
-const VERSAO = 'pauta-rotina-v7';
+const VERSAO = 'pauta-rotina-v8';
 const ARQUIVOS = [
   './',
   'assets/favicon.svg',
@@ -28,6 +28,7 @@ const ARQUIVOS = [
   'js/data/api.js',
   'js/data/demo.js',
   'js/data/http.js',
+  'js/domain/agenda.js',
   'js/domain/enums.js',
   'js/domain/frase.js',
   'js/domain/rotina.js',
@@ -37,6 +38,7 @@ const ARQUIVOS = [
   'js/forms/item-form.js',
   'js/forms/perfil-form.js',
   'js/state.js',
+  'js/ui/choque.js',
   'js/ui/comandos.js',
   'js/ui/emojis.js',
   'js/ui/fundo.js',

@@ -2,18 +2,21 @@
 // - a saudação diz o fato do dia;
 // - a semana mostra, em anéis, quanto de cada dia foi feito (e troca o dia);
 // - o Ritmo do dia põe cada item no seu horário, com a linha do agora;
-// - a lista, por manhã, tarde e noite, é onde se marca (segurando o botão); os hábitos sem horário
+// - se dois itens batem no mesmo horário, um aviso diz qual ceder (o de prioridade menor) e para onde;
+// - a lista, por horário (manhã, tarde e noite) ou por prioridade, é onde se marca (segurando o botão); os hábitos sem horário
 //   (lembretes) ficam numa seção própria no topo; dias futuros mostram os itens previstos dos hábitos;
 // - ao lado: o que fazer agora, os compromissos avulsos e as sequências.
 import { html, raw, morph } from '../core/html.js';
 import { navegar, montarHash } from '../core/router.js';
 import { saudacao, dataCompleta, capitalizar, hora, somarDias, inicioDoDia, diaMes, diaSemanaCurto, plural, diferencaDias } from '../core/format.js';
-import { ler } from '../core/storage.js';
-import { STATUS, estaAberta, estaFeita, foiPulada, tomArea } from '../domain/enums.js';
+import { ler, gravar } from '../core/storage.js';
+import { STATUS, estaAberta, estaFeita, foiPulada, tomArea, ORDEM_PRIORIDADE, PRIORIDADE_INFO } from '../domain/enums.js';
 import * as R from '../domain/rotina.js';
-import { store, perfilAtual, mudarStatus, adiarItem, excluirTarefa, encerrarFoco, restanteFoco, focoAcabou } from '../state.js';
+import * as A from '../domain/agenda.js';
+import { store, perfilAtual, mudarStatus, adiarItem, moverItem, mudarPrioridade, excluirTarefa, encerrarFoco, restanteFoco, focoAcabou } from '../state.js';
 import { icone } from '../ui/icons.js';
-import { anel, ponto, contagem, textoSequencia } from '../ui/pecas.js';
+import { anel, ponto, contagem, textoSequencia, bandeira } from '../ui/pecas.js';
+import { nomePrioridade, rotuloVaga } from '../ui/choque.js';
 import { abrirMenu } from '../ui/menu.js';
 import { ligarSegurar } from '../ui/segurar.js';
 import { toast } from '../ui/toast.js';
@@ -126,7 +129,56 @@ function ritmo(todos, r, ehHoje, agora) {
   </section>`;
 }
 
-function linhaItem(t, indice, ehHoje, agora, s) {
+// ---- choques de horário: o que a pessoa mandou "deixar assim" não volta a aparecer
+const choquesAceitos = () => new Set(ler('choquesAceitos', []));
+function aceitarChoque(chave) {
+  const hoje = R.chaveDia(new Date());
+  // guarda só de hoje em diante (a chave começa pelo dia)
+  gravar('choquesAceitos', [...choquesAceitos(), chave].filter((c) => c.slice(0, 10) >= hoje));
+}
+
+const lista = (nomes) => (nomes.length > 1 ? `${nomes.slice(0, -1).join(', ')} e ${nomes.at(-1)}` : nomes[0]);
+
+/** O aviso de choques do dia: quem bate com quem, quem deveria ceder e os horários livres. */
+function avisoChoques(choques, trocados, indice, agora) {
+  if (!choques.length) return '';
+  return html`<section class="choques" aria-labelledby="choques-t" data-key="choques">
+    <h2 id="choques-t" class="choques__titulo">${icone('triangle-alert', { tamanho: 16 })}${choques.length === 1 ? 'Choque de horário' : `${choques.length} choques de horário`}</h2>
+    <ul class="choques__lista">
+      ${choques.slice(0, 3).map((c) => {
+        // "Mudar o outro": inverte quem cede (só entre dois itens)
+        const inverter = c.fica.length === 1 && trocados.has(c.chave);
+        const sai = inverter ? c.fica[0] : c.sai;
+        const fica = inverter ? [c.sai] : c.fica;
+        const [principal] = fica;
+        const pSai = A.prioridadeDe(sai);
+        const pFica = A.prioridadeDe(principal);
+        const motivo = pSai === pFica
+          ? `Os dois têm prioridade ${nomePrioridade(pSai)}.`
+          : `${sai.titulo} tem prioridade ${nomePrioridade(pSai)}; ${principal.titulo}, ${nomePrioridade(pFica)}.`;
+        const vagas = sai.previsto ? [] : A.sugestoesPara(indice, sai, agora);
+        const podeInverter = c.fica.length === 1 && !principal.previsto && principal.status !== STATUS.EM_ANDAMENTO;
+        return html`<li class="choques__item" data-key="ch${c.chave}">
+          <p><strong>${sai.titulo}</strong> (${R.horaTexto(sai.dataLimite)} às ${R.horaTexto(A.terminaEm(sai))}) bate com <strong>${lista(fica.map((t) => t.titulo))}</strong> (${R.horaTexto(principal.dataLimite)} às ${R.horaTexto(A.terminaEm(principal))}). ${motivo}</p>
+          <div class="choques__acoes">
+            ${vagas.length
+              ? html`<span>Mudar ${sai.titulo} para</span>${vagas.map((d) => html`<button type="button" class="chip chip--p" data-mover="${sai.id}" data-para="${d.getTime()}" aria-label="Mudar ${sai.titulo} para ${rotuloVaga(d, sai.dataLimite)}">${rotuloVaga(d, sai.dataLimite)}</button>`)}`
+              : sai.previsto
+                ? html`<button type="button" class="chip chip--p" data-abrir-habito="${R.serieDe(indice, sai)?.chave ?? ''}">Mudar o hábito ${sai.titulo}</button>`
+                : html`<span>Sem espaço livre de ${R.textoIntervalo(A.duracaoDe(sai))} no resto do dia.</span><button type="button" class="chip chip--p" data-pular="${sai.id}">Pular ${sai.titulo}</button>`}
+            <span class="choques__fim">
+              ${podeInverter ? html`<button type="button" class="botao-texto" data-inverter="${c.chave}">Prefiro mudar ${principal.titulo}</button>` : ''}
+              <button type="button" class="botao-texto" data-aceitar="${c.chave}">Deixar assim</button>
+            </span>
+          </div>
+        </li>`;
+      })}
+    </ul>
+    ${choques.length > 3 ? html`<p class="choques__mais">E mais ${choques.length - 3}. Eles aparecem aqui conforme você resolve estes.</p>` : ''}
+  </section>`;
+}
+
+function linhaItem(t, indice, ehHoje, agora, s, { batem, porPrioridade }) {
   const serie = R.serieDe(indice, t);
   const pos = R.posicaoNoDia(indice, t);
   const categoria = s.categorias.find((c) => c.id === t.categoriaId);
@@ -139,6 +191,8 @@ function linhaItem(t, indice, ehHoje, agora, s) {
 
   const meta = [];
   meta.push(html`<span class="area-nome">${ponto(t.categoriaId)}${categoria?.nome ?? 'Sem área'}</span>`);
+  if (estaAberta(t) && !porPrioridade && bandeira(t.prioridade)) meta.push(bandeira(t.prioridade));
+  if (batem.has(t.id)) meta.push(html`<span class="tag-choque">bate com ${batem.get(t.id)}</span>`);
   if (pos.de > 1) meta.push(html`<span>${pos.n} de ${pos.de}</span>`);
   // feito: quando foi realizado (o início do foco) e, se foi depois do horário, a tag de atraso
   const realizado = feito ? R.realizadaEm(t) : null;
@@ -198,25 +252,42 @@ function linhaItem(t, indice, ehHoje, agora, s) {
 // os hábitos sem horário vêm primeiro: valem o dia todo
 const SEM_HORARIO = { id: 'livre', rotulo: 'Sem horário' };
 
-function pauta(itens, indice, ehHoje, agora, s, dia) {
+function pauta(itens, indice, ehHoje, agora, s, dia, { ordem, batem }) {
+  const porPrioridade = ordem === 'prioridade';
   const lembretes = itens.filter(R.ehLembrete);
   const comHorario = itens.filter((t) => !R.ehLembrete(t));
-  const grupos = [
-    { ...SEM_HORARIO, itens: lembretes },
-    ...R.PERIODOS.map((p) => ({ ...p, itens: comHorario.filter((t) => R.periodoDe(t.dataLimite).id === p.id) })),
-  ].filter((g) => g.itens.length);
+  const grupos = (porPrioridade
+    ? // o mais importante primeiro; dentro do grupo, o que falta antes do que já foi
+      ORDEM_PRIORIDADE.map((p) => ({
+        id: `prio${p}`,
+        rotulo: PRIORIDADE_INFO[p].rotulo,
+        prioridade: p,
+        itens: [...comHorario, ...lembretes].filter((t) => A.prioridadeDe(t) === p).sort((a, b) => estaAberta(b) - estaAberta(a)),
+      }))
+    : [
+        { ...SEM_HORARIO, itens: lembretes },
+        ...R.PERIODOS.map((p) => ({ ...p, itens: comHorario.filter((t) => R.periodoDe(t.dataLimite).id === p.id) })),
+      ]
+  ).filter((g) => g.itens.length);
   return html`<section class="pauta" aria-labelledby="pauta-t" data-key="pauta">
     <h2 id="pauta-t" class="sr-only">Pauta de ${dataCompleta(dia)}</h2>
+    ${itens.length > 1
+      ? html`<div class="pauta__ordem" role="group" aria-label="Organizar a pauta" data-key="ordem">
+          <span>Organizar por</span>
+          <button type="button" class="chip chip--p" data-ordem="horario" aria-pressed="${porPrioridade ? 'false' : 'true'}">${icone('clock', { tamanho: 14 })}Horário</button>
+          <button type="button" class="chip chip--p" data-ordem="prioridade" aria-pressed="${porPrioridade ? 'true' : 'false'}">${icone('flag', { tamanho: 14 })}Prioridade</button>
+        </div>`
+      : ''}
     ${grupos.length
       ? grupos.map((g) => {
           const validos = g.itens.filter((t) => !foiPulada(t));
           return html`<section class="periodo" aria-labelledby="per-${g.id}" data-key="p${g.id}">
             <header class="periodo__topo">
-              <h3 id="per-${g.id}" class="periodo__titulo">${g.rotulo}</h3>
+              <h3 id="per-${g.id}" class="periodo__titulo${g.prioridade ? ` periodo__titulo--p${g.prioridade}` : ''}">${g.prioridade ? icone('flag', { tamanho: 15 }) : ''}${g.rotulo}</h3>
               <span class="periodo__conta">${validos.filter(estaFeita).length} de ${validos.length}</span>
             </header>
             <ul class="itens">
-              ${g.itens.map((t) => linhaItem(t, indice, ehHoje, agora, s))}
+              ${g.itens.map((t) => linhaItem(t, indice, ehHoje, agora, s, { batem, porPrioridade }))}
             </ul>
           </section>`;
         })
@@ -358,6 +429,8 @@ export default {
     let dia = diaDaQuery(query);
     let abertosAntes = null;
     let chaveAntes = null;
+    let ordem = ler('ordemPauta', 'horario') === 'prioridade' ? 'prioridade' : 'horario';
+    const trocados = new Set(); // choques em que a pessoa preferiu mudar o outro item
     const adicao = adicaoRapida({ dia: () => dia });
 
     const desenhar = (s) => {
@@ -375,6 +448,14 @@ export default {
       const ehHoje = chave === chaveHoje;
       const itens = R.itensDoDia(indice, dia);
       const r = R.resumoDia(itens, agora);
+      const aceitos = choquesAceitos();
+      const choques = A.choquesDoDia(indice, dia, agora).filter((c) => !aceitos.has(c.chave));
+      // para a etiqueta "bate com X" nas duas linhas
+      const batem = new Map();
+      for (const c of choques) {
+        batem.set(c.sai.id, c.fica[0].titulo);
+        c.fica.forEach((t) => batem.has(t.id) || batem.set(t.id, c.sai.titulo));
+      }
 
       morph(
         raiz,
@@ -384,7 +465,8 @@ export default {
           <div class="hoje__grade" data-key="grade">
             <div class="hoje__principal" data-key="principal">
               ${ritmo(itens, r, ehHoje, agora)}
-              ${pauta(itens, indice, ehHoje, agora, s, dia)}
+              ${avisoChoques(choques, trocados, indice, agora)}
+              ${pauta(itens, indice, ehHoje, agora, s, dia, { ordem, batem })}
               ${adicao.html(s)}
             </div>
             <aside class="hoje__lado" aria-label="Agora e próximos" data-key="lado">
@@ -423,6 +505,28 @@ export default {
     const tarefaPorId = (id) => store.get().tarefas.find((t) => t.id === Number(id));
 
     raiz.addEventListener('click', (e) => {
+      const botaoOrdem = e.target.closest('[data-ordem]');
+      if (botaoOrdem) {
+        ordem = botaoOrdem.dataset.ordem;
+        gravar('ordemPauta', ordem);
+        return desenhar(store.get());
+      }
+      const mover = e.target.closest('[data-mover]');
+      if (mover) {
+        moverItem(Number(mover.dataset.mover), new Date(Number(mover.dataset.para))).catch(() => {});
+        return;
+      }
+      const inverter = e.target.closest('[data-inverter]');
+      if (inverter) {
+        const c = inverter.dataset.inverter;
+        if (!trocados.delete(c)) trocados.add(c);
+        return desenhar(store.get());
+      }
+      const aceitar = e.target.closest('[data-aceitar]');
+      if (aceitar) {
+        aceitarChoque(aceitar.dataset.aceitar);
+        return desenhar(store.get());
+      }
       const abrir = e.target.closest('[data-abrir]');
       if (abrir) {
         const t = tarefaPorId(abrir.dataset.abrir);
@@ -499,6 +603,13 @@ export default {
               { rotulo: 'Pular hoje', icone: 'skip-forward', acao: () => mudarStatus(t.id, STATUS.CANCELADA).catch(() => {}) },
             ]
           : [{ rotulo: 'Reabrir', icone: 'undo-2', acao: () => mudarStatus(t.id, STATUS.A_FAZER).catch(() => {}) }]),
+        ...(aberto
+          ? [
+              { separador: true },
+              { titulo: 'Prioridade' },
+              ...ORDEM_PRIORIDADE.map((p) => ({ rotulo: PRIORIDADE_INFO[p].rotulo, icone: 'flag', atual: A.prioridadeDe(t) === p, acao: () => mudarPrioridade(t.id, p).catch(() => {}) })),
+            ]
+          : []),
         { separador: true },
         { rotulo: 'Detalhes e nota', icone: 'pencil', acao: () => abrirDetalhesItem(t) },
         // o item de um hábito volta sozinho (a API gera o dia de novo): para tirar só hoje, "Pular hoje"

@@ -1,13 +1,15 @@
 // Detalhes de um item da pauta (uma Tarefa), num painel lateral: título, status, dia, horário, área e nota.
 // Mudanças aqui valem só para este dia; o hábito inteiro se muda na tela Rotina.
-import { html } from '../core/html.js';
+import { html, render } from '../core/html.js';
 import { dataHora } from '../core/format.js';
-import { STATUS } from '../domain/enums.js';
+import { STATUS, estaAberta, ORDEM_PRIORIDADE, PRIORIDADE_INFO } from '../domain/enums.js';
 import * as R from '../domain/rotina.js';
+import * as A from '../domain/agenda.js';
 import { store, perfilAtual, atualizarTarefa, excluirTarefa } from '../state.js';
 import { abrirModal } from '../ui/modal.js';
 import { icone } from '../ui/icons.js';
 import { ponto } from '../ui/pecas.js';
+import { avisoChoque, comoChoque } from '../ui/choque.js';
 import { navegar } from '../core/router.js';
 import { mostrarErros, limparErros, ligarContadores, ligarAtalhoEnvio, estadoEnviando } from './campos.js';
 
@@ -108,6 +110,15 @@ export function abrirDetalhesItem(tarefa) {
               rotulo: tarefa.fim ? 'Começa' : 'Horário',
               controle: html`<input id="f-horario" name="horario" type="time" class="entrada entrada--compacta" value="${R.horaTexto(tarefa.dataLimite)}" required>`,
             })}
+        <div data-choque aria-live="polite"></div>
+        ${prop({
+          nome: 'prioridade',
+          rotulo: 'Prioridade',
+          grupo: true,
+          controle: html`<div class="segmentos" role="radiogroup" aria-labelledby="rot-prioridade">
+            ${[...ORDEM_PRIORIDADE].reverse().map((p) => html`<label class="segmento"><input type="radio" name="prioridade" value="${p}" ${p === tarefa.prioridade ? 'checked' : ''}><span>${PRIORIDADE_INFO[p].rotulo}</span></label>`)}
+          </div>`,
+        })}
         ${prop({
           nome: 'categoriaId',
           rotulo: 'Área',
@@ -147,7 +158,38 @@ export function abrirDetalhesItem(tarefa) {
       ligarAtalhoEnvio(form);
       ligarTituloEditavel(form);
 
+      /** Avisa se o dia e o horário escolhidos batem com outro item e oferece os livres do dia. */
+      const mostrarChoque = () => {
+        const alvo = form.querySelector('[data-choque]');
+        const dia = R.diaDaChave(form.dia.value);
+        const minutos = lembrete ? null : R.minutosDeTexto(form.horario.value);
+        const status = Number(form.querySelector('[name="status"]:checked')?.value);
+        if (!indice || !dia || minutos === null || !estaAberta({ status })) return render(alvo, '');
+        const duracao = A.duracaoDe({ ...tarefa, titulo: form.titulo.value });
+        const inicio = new Date(dia.getFullYear(), dia.getMonth(), dia.getDate(), Math.floor(minutos / 60), minutos % 60);
+        const fim = new Date(inicio.getTime() + duracao * 60_000);
+        const ignorar = { ignorarId: tarefa.id };
+        const prioridade = Number(form.querySelector('[name="prioridade"]:checked')?.value) || 2;
+        const choques = fim > new Date() ? A.choquesDoIntervalo(indice, { inicio, fim, titulo: form.titulo.value }, ignorar) : [];
+        const vagas = choques.length ? A.horariosVagos(indice, { dia, duracao, preferido: minutos, prioridade, ignorar }) : [];
+        render(alvo, avisoChoque({
+          choques: choques.map(comoChoque),
+          prioridade,
+          duracao,
+          inicio: form.horario.value,
+          vagas: vagas.map((d) => ({ valor: R.horaTexto(d), rotulo: R.horaTexto(d) })),
+        }));
+      };
+      mostrarChoque();
+      form.addEventListener('input', mostrarChoque);
+
       form.addEventListener('click', (e) => {
+        const vaga = e.target.closest('[data-vaga]');
+        if (vaga) {
+          form.horario.value = vaga.dataset.vaga;
+          mostrarChoque();
+          form.horario.focus();
+        }
         if (e.target.closest('[data-remover]')) {
           fechar('removido');
           excluirTarefa(tarefa.id);
@@ -174,6 +216,7 @@ export function abrirDetalhesItem(tarefa) {
           titulo,
           descricao: String(fd.get('descricao') ?? ''),
           status,
+          prioridade: Number(fd.get('prioridade')) || 2,
           categoriaId: Number(fd.get('categoriaId')),
           dataLimite: new Date(dia.getFullYear(), dia.getMonth(), dia.getDate(), Math.floor(minutos / 60), minutos % 60),
         };

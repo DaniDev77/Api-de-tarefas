@@ -9,7 +9,7 @@ import { normalizarUsuario, normalizarCategoria, normalizarTarefa, normalizarHab
 import { ApiError } from './http.js';
 import { minutosDeTexto, DIAS_UTEIS, TODOS_OS_DIAS, ocorreEm, horarioEm } from '../domain/rotina.js';
 
-const CHAVE = 'demo:rotina:v4';
+const CHAVE = 'demo:rotina:v5';
 const espera = () => new Promise((r) => setTimeout(r, 90 + Math.random() * 120));
 
 /** Gerador pseudoaleatório com semente (mulberry32): o mesmo número sempre gera a mesma sequência. */
@@ -24,23 +24,24 @@ function sorteio(semente) {
   };
 }
 
-// [título, área, dias da semana, início, fim (null = lembrete), chance de cumprir, aviso (min), termina em N dias]
+// [título, área, dias da semana, início, fim (null = lembrete), chance de cumprir, aviso (min), termina em N dias, prioridade (2 = média)]
 const HABITOS = [
   ['Acordar', 2, DIAS_UTEIS, '06:30', '06:45', 0.86],
   ['Arrumar a cama', 5, TODOS_OS_DIAS, '06:45', '07:00', 0.9],
   ['Tomar vitamina', 1, TODOS_OS_DIAS, '07:00', '07:15', 0.88],
   ['Beber água', 1, TODOS_OS_DIAS, null, null, 0.84, 120],
-  ['Academia', 3, [1, 3, 5], '18:30', '19:30', 0.78],
+  ['Academia', 3, [1, 3, 5], '18:30', '19:30', 0.78, null, null, 3],
   ['Caminhar 30 min', 3, [6], '08:00', '08:30', 0.72],
-  ['Estudar 1 h', 4, DIAS_UTEIS, '20:00', '21:00', 0.72],
+  ['Estudar 1 h', 4, DIAS_UTEIS, '20:00', '21:00', 0.72, null, null, 3],
   ['Ler 20 min', 4, TODOS_OS_DIAS, '22:30', '22:50', 0.56, null, 5], // acaba em breve: a Rotina pede para estender
   ['Planejar a semana', 5, [0], '19:00', '19:30', 0.82],
 ];
 
-// itens avulsos: [título, área, dias a partir de hoje, horário, descrição]
+// itens avulsos: [título, área, dias a partir de hoje, horário, descrição, prioridade]
 const AVULSOS = [
-  ['Consulta no dentista', 1, 1, '14:00', 'Levar a carteirinha do plano.'],
-  ['Entregar trabalho da faculdade', 4, 2, '19:00', ''],
+  ['Separar a roupa de amanhã', 5, 0, '22:30', '', 1], // no mesmo horário de "Ler 20 min": a tela Hoje avisa
+  ['Consulta no dentista', 1, 1, '14:00', 'Levar a carteirinha do plano.', 3],
+  ['Entregar trabalho da faculdade', 4, 2, '19:00', '', 4],
   ['Pagar a conta de luz', 5, 4, '10:00', 'Vence no dia 25.'],
   ['Comprar tênis de corrida', 3, -9, '17:00', ''],
   ['Renovar a matrícula da academia', 3, -16, '12:00', ''],
@@ -94,7 +95,7 @@ function tarefaDoHabito(h, dia, id) {
     dataInicio: paraApi(inicio),
     dataLimite: paraApi(fim),
     status: 1,
-    prioridade: 2,
+    prioridade: h.prioridade ?? 2,
     usuarioId: h.usuarioId,
     categoriaId: h.categoriaId,
     habitoId: h.id,
@@ -113,7 +114,7 @@ function semente() {
     { id: 5, nome: 'Casa', descricao: 'Tarefas de casa e organização.' },
   ];
   const inicioHistorico = somarDias(hoje, -HISTORICO_DIAS);
-  const habitos = HABITOS.map(([titulo, area, dias, ini, fim, , aviso = null, terminaEm = null], i) => ({
+  const habitos = HABITOS.map(([titulo, area, dias, ini, fim, , aviso = null, terminaEm = null, prioridade = 2], i) => ({
     id: i + 1,
     titulo,
     descricao: '',
@@ -121,6 +122,7 @@ function semente() {
     horaInicio: ini ? `${ini}:00` : null,
     horaFim: fim ? `${fim}:00` : null,
     lembrarACadaMinutos: ini ? null : aviso,
+    prioridade,
     dataInicio: paraApi(inicioHistorico),
     dataFim: terminaEm === null ? null : paraApi(somarDias(hoje, terminaEm)),
     ativo: true,
@@ -155,7 +157,7 @@ function semente() {
       tarefas.push(t);
     });
   }
-  AVULSOS.forEach(([titulo, area, dia, hh, descricao]) => {
+  AVULSOS.forEach(([titulo, area, dia, hh, descricao, prioridade = 2]) => {
     const d = somarDias(hoje, dia);
     const m = minutosDeTexto(hh);
     tarefas.push({
@@ -166,7 +168,7 @@ function semente() {
       dataInicio: null,
       dataLimite: paraApi(new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(m / 60), m % 60)),
       status: dia < 0 ? 3 : 1,
-      prioridade: 3,
+      prioridade,
       usuarioId: 1,
       categoriaId: area,
       habitoId: null,
@@ -275,7 +277,7 @@ function refazerAbertas(db, h) {
     const dia = inicioDoDia(inicio);
     if (!ocorreEm(regra, dia)) return false;
     const novo = horarioEm(regra, dia);
-    Object.assign(t, { titulo: h.titulo, descricao: h.descricao, categoriaId: h.categoriaId, dataInicio: paraApi(novo.inicio), dataLimite: paraApi(novo.fim) });
+    Object.assign(t, { titulo: h.titulo, descricao: h.descricao, categoriaId: h.categoriaId, prioridade: h.prioridade ?? 2, dataInicio: paraApi(novo.inicio), dataLimite: paraApi(novo.fim) });
     return true;
   });
 }
@@ -338,6 +340,7 @@ export function criarFonteDemo() {
           lembrarACadaMinutos: !d.horaInicio && d.lembrarACadaMinutos ? Number(d.lembrarACadaMinutos) : null,
           dataInicio: paraApi(inicioDoDia(d.dataInicio ?? new Date())),
           dataFim: d.dataFim ? paraApi(inicioDoDia(d.dataFim)) : null,
+          prioridade: Number(d.prioridade) || 2,
           ativo: d.ativo !== false,
           usuarioId: Number(d.usuarioId),
           categoriaId: Number(d.categoriaId),

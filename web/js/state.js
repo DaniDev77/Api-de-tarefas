@@ -10,7 +10,7 @@ import { normalizar, diaMes, plural, inicioDoDia, somarDias, diferencaDias } fro
 import { criarFonteApi } from './data/api.js';
 import { criarFonteDemo, restaurarDemonstracao } from './data/demo.js';
 import { API_PADRAO, TEMPO_DESFAZER_MS, SEMANAS_PADRAO } from './config.js';
-import { STATUS, estaAberta, estaFeita } from './domain/enums.js';
+import { STATUS, PRIORIDADE_INFO, estaAberta, estaFeita } from './domain/enums.js';
 import { datasDaSerie, datasParaEstender, proximosAbertos, minutosDeTexto, chaveDia, fimSugerido, intervaloEntre, indiceRotina, fimDe, minutosDeAtraso, textoAtraso, horaTexto } from './domain/rotina.js';
 import { espalharHorarios } from './domain/frase.js';
 import { navegar } from './core/router.js';
@@ -72,6 +72,9 @@ function criarFonte(tipo, url) {
 }
 
 export const fonteAtual = () => fonte;
+
+/** Os hábitos desta fonte guardam prioridade? (sem hábitos ainda não dá para saber: tenta) */
+export const habitoTemPrioridade = (s = store.get()) => !s.suportaHabitos || !s.habitos.length || s.habitos.some((h) => h.prioridade !== null);
 
 /** O perfil em uso: o escolhido ou, se houver um só, ele. */
 export function perfilAtual(s = store.get()) {
@@ -289,7 +292,7 @@ export async function criarItem(dados, { mensagem } = {}) {
  * Com a API antiga: as tarefas das próximas semanas, uma por dia (o modo de antes).
  * @param {{ titulo: string, descricao?: string, categoriaId: number, dias: number[],
  *   horaInicio?: string|null, horaFim?: string|null, lembrarACadaMinutos?: number|null,
- *   dataInicio?: Date, dataFim?: Date|null }} h  sem horaInicio = lembrete (sem horário)
+ *   prioridade?: number, dataInicio?: Date, dataFim?: Date|null }} h  sem horaInicio = lembrete (sem horário)
  */
 export async function criarHabito(h, { mensagem } = {}) {
   const perfil = exigirPerfil();
@@ -304,6 +307,9 @@ export async function criarHabito(h, { mensagem } = {}) {
       const geradas = await fonte.habitos.gerar(perfil.id, hoje, hoje).catch(() => []);
       store.set((s) => ({ tarefas: mesclar(s.tarefas, geradas) }));
     }
+    if (novo.prioridade === null && (dados.prioridade ?? 2) !== 2) {
+      toast('A sua API ainda não guarda a prioridade dos hábitos: este ficou como Média.', { tipo: 'info', duracao: 7000 });
+    }
     if (mensagem !== null) {
       const quando = diferencaDias(novo.dataInicio, new Date()) > 0 ? ` a partir de ${diaMes(novo.dataInicio)}` : '';
       toast(mensagem ?? `${novo.titulo} entrou na rotina${quando}`, { tipo: 'sucesso', emoji: emojiDe(novo.titulo) });
@@ -315,7 +321,7 @@ export async function criarHabito(h, { mensagem } = {}) {
 }
 
 /** Modo antigo (API sem hábitos): uma tarefa por dia e horário, pelas semanas do prazo. */
-async function criarHabitoEmTarefas({ titulo, descricao, categoriaId, dias, horaInicio, lembrarACadaMinutos, dataInicio, dataFim }, perfil) {
+async function criarHabitoEmTarefas({ titulo, descricao, categoriaId, dias, horaInicio, lembrarACadaMinutos, prioridade = 2, dataInicio, dataFim }, perfil) {
   // um lembrete vira itens espalhados pelo dia (4 se pediu aviso, senão um às 9h)
   const horarios = horaInicio ? [horaInicio] : lembrarACadaMinutos ? espalharHorarios(4) : ['09:00'];
   const semanas = dataFim ? Math.max(1, Math.ceil((diferencaDias(dataFim, dataInicio) + 1) / 7)) : SEMANAS_PADRAO;
@@ -328,7 +334,7 @@ async function criarHabitoEmTarefas({ titulo, descricao, categoriaId, dias, hora
   const barra = progresso((n, total) => `Criando ${titulo}: ${n} de ${total}…`, datas.length);
   const { resultados, falhas } = await emLote(
     datas,
-    (dataLimite) => fonte.tarefas.criar({ titulo, descricao, dataLimite, status: STATUS.A_FAZER, prioridade: 2, usuarioId: perfil.id, categoriaId }),
+    (dataLimite) => fonte.tarefas.criar({ titulo, descricao, dataLimite, status: STATUS.A_FAZER, prioridade, usuarioId: perfil.id, categoriaId }),
     { aoAvancar: barra.avancar }
   );
   store.set((s) => ({ tarefas: [...s.tarefas, ...resultados] }));
@@ -374,6 +380,7 @@ async function converterSerie(serie, dados = {}, { semanas = null } = {}) {
     titulo: serie.titulo,
     descricao: serie.itens.at(-1)?.descricao ?? '',
     categoriaId: serie.categoriaId,
+    prioridade: serie.itens.at(-1)?.prioridade ?? 2,
     dias: serie.padrao.dias,
     horaInicio,
     horaFim: horaInicio ? fimSugerido(horaInicio, serie.titulo) : null,
@@ -447,7 +454,7 @@ export async function editarHabito(serie, dados) {
   if (store.get().suportaHabitos) return converterSerie(serie, dados);
   const horarios = dados.horaInicio ? [dados.horaInicio] : serie.padrao.horarios;
   const mudouPadrao = dados.dias.join() !== serie.padrao.dias.join() || horarios.join() !== serie.padrao.horarios.join();
-  if (!mudouPadrao) return editarProximos(serie, { titulo: dados.titulo, categoriaId: dados.categoriaId, descricao: dados.descricao });
+  if (!mudouPadrao) return editarProximos(serie, { titulo: dados.titulo, categoriaId: dados.categoriaId, descricao: dados.descricao, prioridade: dados.prioridade });
   // refaz os próximos itens no novo padrão, até a mesma data em que o hábito acabaria
   const semanas = Math.max(1, Math.ceil((Math.max(0, diferencaDias(serie.ultimo, new Date())) + 1) / 7));
   await encerrarHabito(serie).catch(() => {});
@@ -473,6 +480,7 @@ export async function editarProximos(serie, mudancas) {
         titulo: mudancas.titulo ?? t.titulo,
         categoriaId: mudancas.categoriaId ?? t.categoriaId,
         descricao: mudancas.descricao ?? t.descricao,
+        prioridade: mudancas.prioridade ?? t.prioridade,
         dataLimite,
       });
     },
@@ -600,6 +608,27 @@ export function adiarItem(id, minutos) {
   if (!t) return Promise.resolve(null);
   const nova = new Date(t.dataLimite.getTime() + minutos * 60_000);
   return atualizarTarefa(id, { dataLimite: nova }, { mensagem: `${t.titulo} passou para ${nova.getHours()}:${String(nova.getMinutes()).padStart(2, '0')}` }); // taste-skill-ignore: hora
+}
+
+/** Leva o item para outro horário (a sugestão de um choque), com "Desfazer". */
+export async function moverItem(id, data) {
+  const t = store.get().tarefas.find((x) => x.id === id);
+  if (!t) return null;
+  const antes = t.dataLimite;
+  const salva = await atualizarTarefa(id, { dataLimite: data }, { mensagem: null });
+  const dias = diferencaDias(data, antes);
+  toast(`${t.titulo} passou para ${dias === 0 ? '' : `${diaMes(data)}, `}${horaTexto(data)}`, {
+    tipo: 'sucesso',
+    chave: `mover-${id}`,
+    acao: { rotulo: 'Desfazer', fn: () => atualizarTarefa(id, { dataLimite: antes }, { mensagem: `${t.titulo} voltou para ${horaTexto(antes)}` }).catch(() => {}) },
+  });
+  return salva;
+}
+
+export function mudarPrioridade(id, prioridade) {
+  const t = store.get().tarefas.find((x) => x.id === id);
+  if (!t || t.prioridade === prioridade) return Promise.resolve(t ?? null);
+  return atualizarTarefa(id, { prioridade }, { mensagem: `${t.titulo}: prioridade ${PRIORIDADE_INFO[prioridade].rotulo.toLowerCase()}` });
 }
 
 // Exclusão com "Desfazer": some da tela na hora e só é apagada na API depois do prazo.

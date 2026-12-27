@@ -60,6 +60,8 @@ export const normalizarHabito = (h) => ({
   lembrarACadaMinutos: h.lembrarACadaMinutos == null ? null : Number(h.lembrarACadaMinutos),
   dataInicio: meiaNoite(lerData(h.dataInicio)),
   dataFim: meiaNoite(lerData(h.dataFim)),
+  // null = a API ainda não tem a coluna Prioridade em Habito
+  prioridade: h.prioridade == null ? null : Number(h.prioridade) || 2,
   ativo: h.ativo !== false,
   dataCriacao: lerData(h.dataCriacao),
   usuarioId: Number(h.usuarioId),
@@ -95,6 +97,7 @@ const corpoHabito = (d, id = 0) => {
     lembrarACadaMinutos: lembrete && d.lembrarACadaMinutos ? Number(d.lembrarACadaMinutos) : null,
     dataInicio: paraApi(meiaNoite(d.dataInicio ?? new Date())),
     dataFim: d.dataFim ? paraApi(meiaNoite(d.dataFim)) : null,
+    prioridade: Number(d.prioridade) || 2,
     ativo: d.ativo !== false,
     usuarioId: Number(d.usuarioId),
     categoriaId: Number(d.categoriaId),

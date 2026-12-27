@@ -1846,3 +1846,145 @@ select.entrada--compacta {
   line-height: 18px;
   white-space: nowrap;
 }
+
+/* ------------------------------------------------ prioridade e choques de horário */
+
+/* a bandeira sempre vem com o nome do nível: a cor só reforça */
+.prioridade {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--tinta-2);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.prioridade--3 {
+  color: var(--aviso);
+}
+.prioridade--4 {
+  color: var(--negativo);
+}
+.periodo__titulo svg {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: -2px;
+}
+.periodo__titulo--p3 svg {
+  color: var(--aviso);
+}
+.periodo__titulo--p4 svg {
+  color: var(--negativo);
+}
+.habito__quando .prioridade,
+.habito__quando .tag-choque {
+  margin-left: 8px;
+}
+
+.pauta__ordem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: var(--e-4);
+  color: var(--tinta-3);
+  font-size: 0.8125rem;
+}
+.pauta__ordem > span {
+  margin-right: 4px;
+}
+
+.tag-choque {
+  max-width: 100%;
+  padding: 0 7px;
+  border: 1px solid var(--aviso-borda);
+  border-radius: var(--r-pilula);
+  background: var(--aviso-suave);
+  color: var(--aviso);
+  font-size: var(--t-meta);
+  font-weight: 500;
+  line-height: 18px;
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+/* nos formulários e na adição rápida */
+.choque {
+  display: flex;
+  gap: 10px;
+  margin-top: var(--e-3);
+  padding: 10px var(--e-3);
+  border: 1px solid var(--aviso-borda);
+  border-radius: var(--r-cartao);
+  background: var(--aviso-suave);
+  color: var(--aviso);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.choque__icone {
+  flex: none;
+  padding-top: 1px;
+}
+.choque__texto {
+  display: grid;
+  gap: var(--e-2);
+  min-width: 0;
+}
+.choque__vagas,
+.choques__acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* na tela Hoje */
+.choques {
+  margin-top: var(--e-4);
+  padding: var(--e-3) var(--e-4);
+  border: 1px solid var(--aviso-borda);
+  border-radius: var(--r-cartao);
+  background: var(--aviso-suave);
+  color: var(--aviso);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.choques__titulo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--t-corpo);
+  font-weight: 600;
+}
+.choques__item {
+  display: grid;
+  gap: var(--e-2);
+  padding: var(--e-2) 0;
+}
+.choques__item + .choques__item {
+  border-top: 1px solid var(--aviso-borda);
+}
+.choques__item:last-child {
+  padding-bottom: 0;
+}
+.choques__fim {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px var(--e-3);
+  margin-left: auto;
+}
+.choques .botao-texto {
+  color: inherit;
+  font-size: inherit;
+}
+.choques__mais {
+  padding-top: var(--e-2);
+}
+.leitura__prioridade--3 {
+  color: var(--aviso);
+}
+.leitura__prioridade--4 {
+  color: var(--negativo);
+}

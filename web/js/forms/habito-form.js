@@ -1,15 +1,18 @@
 // Hábito: nome, área, dias da semana, horário (início e fim, ou sem horário = lembrete) e prazo.
 // Criar grava só a regra; cada dia entra na pauta quando chega (a API gera o item do dia).
 // Editar muda os próximos itens em aberto; o histórico continua como está.
-import { html } from '../core/html.js';
+import { html, render } from '../core/html.js';
 import { diaMes, plural, normalizar, somarDias, inicioDoDia } from '../core/format.js';
 import { ler } from '../core/storage.js';
 import * as R from '../domain/rotina.js';
-import { store, criarHabito, editarHabito, encerrarHabito, estenderHabito } from '../state.js';
+import * as A from '../domain/agenda.js';
+import { ORDEM_PRIORIDADE, PRIORIDADE_INFO } from '../domain/enums.js';
+import { store, perfilAtual, habitoTemPrioridade, criarHabito, editarHabito, encerrarHabito, estenderHabito } from '../state.js';
 import { abrirModal, confirmar } from '../ui/modal.js';
 import { abrirFormArea } from './area-form.js';
 import { campo, mostrarErros, limparErros, ligarAtalhoEnvio, estadoEnviando } from './campos.js';
 import { SEMANAS_PADRAO, INTERVALO_AVISO } from '../config.js';
+import { avisoChoque } from '../ui/choque.js';
 import { janelaAvisos } from '../ui/lembretes.js';
 import { pedirPermissao } from '../ui/notificar.js';
 
@@ -58,6 +61,11 @@ export function abrirFormHabito({ serie = null, sugestao = null } = {}) {
   const daApi = s.suportaHabitos;
   const v = valoresIniciais(serie, sugestao, s);
   const habito = serie?.habito ?? null;
+  const prioridade = serie ? A.prioridadeDaSerie(serie) : 2;
+  const guardaPrioridade = habitoTemPrioridade(s);
+  const perfil = perfilAtual(s);
+  const indice = perfil ? R.indiceRotina(s.tarefas, perfil.id, s.habitos) : null;
+  const rotuloSalvar = editando ? 'Salvar mudanças' : 'Criar hábito';
   const subtitulo = editando
     ? `${R.textoPadrao(serie)} · ${R.situacaoSerie(serie).texto}`
     : daApi
@@ -119,6 +127,16 @@ export function abrirFormHabito({ serie = null, sugestao = null } = {}) {
           <p class="campo__ajuda" data-intervalo-texto aria-live="polite"></p>
         </div>
       </div>
+      <div data-choque aria-live="polite"></div>
+    </fieldset>
+
+    <fieldset class="campo campo--grupo" data-campo="prioridade">
+      <legend class="campo__rotulo">Prioridade</legend>
+      <div class="segmentos" role="radiogroup" aria-label="Prioridade">
+        ${[...ORDEM_PRIORIDADE].reverse().map((p) => html`<label class="segmento"><input type="radio" name="prioridade" value="${p}" ${p === prioridade ? 'checked' : ''} ${guardaPrioridade ? '' : 'disabled'}><span>${PRIORIDADE_INFO[p].rotulo}</span></label>`)}
+      </div>
+      <p class="campo__ajuda">${guardaPrioridade ? 'Num choque de horário, o mais importante fica e o outro recebe a sugestão de mudar.' : 'A sua API ainda não guarda a prioridade dos hábitos. Dá para mudar a de cada item, na tela Hoje.'}</p>
+      <p class="campo__erro" id="erro-prioridade" hidden></p>
     </fieldset>
 
     ${editando
@@ -145,7 +163,7 @@ export function abrirFormHabito({ serie = null, sugestao = null } = {}) {
             ${!habito || habito.dataFim || !habito.ativo ? html`<button type="button" class="botao botao--secundario" data-estender>${habito && !habito.ativo ? 'Retomar' : `Estender ${SEMANAS_PADRAO} semanas`}</button>` : ''}`
         : ''}
       <button type="button" class="botao botao--fantasma" data-fechar>Cancelar</button>
-      <button type="submit" class="botao botao--primario">${editando ? 'Salvar mudanças' : 'Criar hábito'}</button>
+      <button type="submit" class="botao botao--primario">${rotuloSalvar}</button>
     </div>
   </form>`;
 
@@ -171,6 +189,7 @@ export function abrirFormHabito({ serie = null, sugestao = null } = {}) {
           horaInicio: lembrete ? null : form.horaInicio.value || null,
           horaFim: lembrete ? null : form.horaFim.value || null,
           lembrarACadaMinutos: lembrete && form.avisar.checked ? Math.round(Number(form.lembrarACadaMinutos.value)) || null : null,
+          prioridade: Number(form.querySelector('[name="prioridade"]:checked')?.value) || 2,
           descricao: form.descricao.value.trim(),
         };
         if (!editando) {
@@ -199,8 +218,27 @@ export function abrirFormHabito({ serie = null, sugestao = null } = {}) {
         saida.textContent = `Das ${R.textoDeMinutos(das)} às ${R.textoDeMinutos(ate)}: ${vezes === 1 ? '1 aviso' : `cerca de ${vezes} avisos`} por dia. O horário dos avisos se muda em Ajustes.`;
       };
 
+      /** Avisa se o horário bate com outro hábito ou item e oferece os livres em todos os dias escolhidos. */
+      const mostrarChoque = (d) => {
+        const regra = { ...d, dataInicio: d.dataInicio ?? habito?.dataInicio, dataFim: d.dataFim ?? null };
+        const opcoes = { ignorarSerie: serie?.chave ?? null };
+        const choques = indice && d.horaInicio && d.horaFim && d.horaInicio !== d.horaFim ? A.choquesDaRegra(indice, regra, opcoes) : [];
+        const duracao = choques.length ? A.duracaoEntre(d.horaInicio, d.horaFim) : 0;
+        const vagas = choques.length ? A.vagasDaRegra(indice, regra, { ...opcoes, prioridade: d.prioridade }) : [];
+        render(form.querySelector('[data-choque]'), avisoChoque({
+          choques,
+          prioridade: d.prioridade,
+          duracao,
+          inicio: d.horaInicio,
+          vagas: vagas.map((m) => ({ valor: R.textoDeMinutos(m), rotulo: `${R.textoDeMinutos(m)} às ${R.textoDeMinutos(m + duracao)}` })),
+          semEspaco: 'em todos esses dias',
+        }));
+        form.querySelector('[type="submit"]').textContent = choques.length ? (editando ? 'Salvar mesmo assim' : 'Criar mesmo assim') : rotuloSalvar;
+      };
+
       const previa = () => {
         const d = ler();
+        mostrarChoque(d);
         const saida = form.querySelector('[data-previa]');
         form.querySelector('[data-com-horario]').hidden = semHorario();
         form.querySelector('[data-sem-horario]').hidden = !semHorario();
@@ -259,6 +297,15 @@ export function abrirFormHabito({ serie = null, sugestao = null } = {}) {
         if (intervalo) {
           form.lembrarACadaMinutos.value = intervalo.dataset.intervalo;
           form.lembrarACadaMinutos.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        const vaga = e.target.closest('[data-vaga]');
+        if (vaga) {
+          const duracao = A.duracaoEntre(form.horaInicio.value, form.horaFim.value);
+          form.horaInicio.value = vaga.dataset.vaga;
+          form.horaFim.value = R.textoDeMinutos(R.minutosDeTexto(vaga.dataset.vaga) + duracao);
+          v.horaInicio = vaga.dataset.vaga;
+          previa();
+          form.horaInicio.focus();
         }
         const atalho = e.target.closest('[data-dias]');
         if (atalho) {

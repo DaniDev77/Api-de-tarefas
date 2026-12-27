@@ -2,7 +2,8 @@
 // Regra: a cor nunca carrega significado sozinha; sempre vem com texto ao lado.
 import { html, raw } from '../core/html.js';
 import { iniciais } from '../core/format.js';
-import { tomArea } from '../domain/enums.js';
+import { tomArea, PRIORIDADE, PRIORIDADE_INFO } from '../domain/enums.js';
+import { icone } from './icons.js';
 
 /** Ponto colorido da área (o tom é a identidade da área). */
 export const ponto = (categoriaId) => html`<span class="ponto tom-${tomArea(categoriaId)}" aria-hidden="true"></span>`;
@@ -11,6 +12,13 @@ export const ponto = (categoriaId) => html`<span class="ponto tom-${tomArea(cate
 export function areaNome(categoria) {
   if (!categoria) return html`<span class="area-nome">Sem área</span>`;
   return html`<span class="area-nome">${ponto(categoria.id)}${categoria.nome}</span>`;
+}
+
+/** Bandeira da prioridade. Média é o normal: não aparece (só com `sempre`). */
+export function bandeira(prioridade, { sempre = false } = {}) {
+  const p = PRIORIDADE_INFO[prioridade];
+  if (!p || (p.valor === PRIORIDADE.MEDIA && !sempre)) return '';
+  return html`<span class="prioridade prioridade--${p.valor}">${icone('flag', { tamanho: 12 })}<span class="sr-only">Prioridade </span>${p.rotulo}</span>`;
 }
 
 export const inicial = (nome) => html`<span class="inicial" aria-hidden="true">${iniciais(nome)}</span>`;

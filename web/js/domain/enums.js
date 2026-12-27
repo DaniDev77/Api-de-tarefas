@@ -29,6 +29,9 @@ export const PRIORIDADE_INFO = {
   4: { valor: 4, rotulo: 'Urgente' },
 };
 
+/** Da mais importante para a menos (a ordem em que aparecem na tela). */
+export const ORDEM_PRIORIDADE = [4, 3, 2, 1];
+
 /** Item "aberto" = ainda espera ação. */
 export const estaAberta = (t) => t.status === STATUS.A_FAZER || t.status === STATUS.EM_ANDAMENTO;
 export const estaFeita = (t) => t.status === STATUS.CONCLUIDA;

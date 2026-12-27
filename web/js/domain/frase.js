@@ -3,6 +3,7 @@
 //   "Beber água 4x ao dia"             -> Beber água · 09:00, 12:00, 15:00, 18:00 · todo dia
 //   "Beber água a cada 40 min"         -> Beber água · sem horário, aviso a cada 40 min · todo dia
 //   "Ler 20 min às 22h todo dia"       -> Ler 20 min · 22:00 · todo dia
+//   "Entregar relatório 16h urgente"   -> Entregar relatório · 16:00 · prioridade Urgente (ou "prioridade alta", "!alta")
 //   "Dentista amanhã 14h #saúde"       -> Dentista · amanhã 14:00 · área Saúde
 // Tudo é feito sobre uma cópia sem acentos; os trechos reconhecidos são recortados do texto original.
 import { normalizar, somarDias, inicioDoDia } from '../core/format.js';
@@ -31,7 +32,7 @@ export function espalharHorarios(n) {
 /**
  * @param {string} texto
  * @param {{ categorias?: Array<{id:number,nome:string}>, agora?: Date }} [ctx]
- * @returns {{ titulo: string, horarios: string[], dias: number[]|null, data: Date|null, semanas: number|null, intervalo: number|null, categoriaId: number|null, areaExplicita: boolean, reconhecidos: Array<{tipo:string, texto:string}> }}
+ * @returns {{ titulo: string, horarios: string[], dias: number[]|null, data: Date|null, semanas: number|null, intervalo: number|null, prioridade: number|null, categoriaId: number|null, areaExplicita: boolean, reconhecidos: Array<{tipo:string, texto:string}> }}
  *   intervalo: "a cada 40 min" -> 40 (vira um hábito sem horário, com aviso nesse intervalo)
  */
 export function lerFrase(texto, { categorias = [], agora = new Date() } = {}) {
@@ -63,6 +64,7 @@ export function lerFrase(texto, { categorias = [], agora = new Date() } = {}) {
   let intervalo = null;
   const horarios = [];
   let categoriaId = null;
+  let prioridade = null;
 
   // área explícita: "#estudos"
   usar(/#([\p{L}\d-]+)/gu, (m) => {
@@ -72,6 +74,15 @@ export function lerFrase(texto, { categorias = [], agora = new Date() } = {}) {
     categoriaId = c.id;
     reconhecidos.push({ tipo: 'area', texto: c.nome });
   });
+
+  // prioridade: "prioridade alta", "!alta" ou só "urgente"
+  const NIVEL = { baixa: 1, media: 2, alta: 3, urgente: 4 };
+  const guardarPrioridade = (m) => {
+    prioridade = NIVEL[m[1]];
+    reconhecidos.push({ tipo: 'prioridade', texto: `prioridade ${m[1] === 'media' ? 'média' : m[1]}` });
+  };
+  usar(/(?:\b(?:com\s+)?prioridade\s+|!)(baixa|media|alta|urgente)\b/g, guardarPrioridade);
+  usar(/\b(urgente)\b/g, guardarPrioridade);
 
   // por quantas semanas
   usar(/\bpor\s+(\d{1,2}|uma|duas|tres|quatro)\s+(semanas?|mes(?:es)?)\b/g, (m) => {
@@ -193,6 +204,7 @@ export function lerFrase(texto, { categorias = [], agora = new Date() } = {}) {
     data,
     semanas,
     intervalo,
+    prioridade,
     categoriaId,
     areaExplicita,
     reconhecidos,

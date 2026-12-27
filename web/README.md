@@ -90,6 +90,7 @@ Para mostrar a um cliente, abra direto `http://127.0.0.1:5500/index.html?demo`: 
 | Hábito sem horário (água) | `Habito` sem horas | Lembrete: vale o dia todo (00:00 às 23:59), nunca fica atrasado. `LembrarACadaMinutos` liga o aviso. |
 | Item da pauta de um dia | `Tarefa` | Gerada pela API quando o dia chega (`POST /api/Habito/gerar`), com `HabitoId`, `DataInicio` e `DataLimite` (fim). Item avulso não tem hábito nem início. |
 | Dias que ainda não chegaram | nada no banco | O site calcula os itens previstos a partir dos hábitos. |
+| Prioridade | `Prioridade` (1 Baixa, 2 Média, 3 Alta, 4 Urgente) | Na `Tarefa` já funciona. No `Habito` precisa da coluna `Prioridade`; sem ela, o campo do formulário aparece desligado e o resto funciona. |
 | Feito / Pulado | `Status` 3 / 4 | Pulado (Cancelada) não conta como falha nem como feito. |
 | Foco rodando | `Status` 2 + `IniciadaEm` | O item fica "Em andamento" enquanto o cronômetro roda, com a hora em que o foco começou. |
 | Feito pelo foco | `Status` 3 + `IniciadaEm` + `ConcluidaEm` | Quando o tempo acaba, a pessoa toca em **Concluído** (ou escolhe mais tempo). Realizado = início do foco; concluído = a hora do toque. |
@@ -102,6 +103,10 @@ Para mostrar a um cliente, abra direto `http://127.0.0.1:5500/index.html?demo`: 
 - **Encerrar**: `Ativo = false`; os itens que ainda não começaram saem e o histórico fica no Progresso.
 - **Sequência**: dias (ou vezes, para hábitos que não são diários) seguidos com tudo feito. Dia pulado não quebra a sequência.
 - **Constância**: feitos ÷ (feitos + não marcados), sem contar os pulados.
+- **Organizar por prioridade**: em Hoje, "Horário" agrupa por manhã, tarde e noite; "Prioridade" agrupa de Urgente a Baixa. A escolha fica guardada no navegador.
+- **Choque de horário**: dois itens em aberto se chocam quando um começa antes de o outro terminar (encostar não conta; lembretes não contam; item avulso ocupa a duração do título ou 30 min). O aviso aparece ao adicionar, nos detalhes, no formulário do hábito, em Hoje e na Rotina. Nunca impede de salvar.
+- **Quem cede**: fica o item em foco; depois, o de prioridade maior; no empate, o compromisso avulso fica e o hábito cede; por fim, fica quem começa antes.
+- **Horários sugeridos**: livres entre o "Acordar" e o "Dormir" do dia (ou das 7h às 22h). Alta e Urgente preferem antecipar, Baixa prefere esperar, Média pega o mais perto. Num dia cheio, o avulso recebe um horário do dia seguinte. Mudar pelo aviso vale só para aquele dia.
 - **Avisos** (água e outros hábitos sem horário): com o app aberto, a cada N minutos que a pessoa escolhe no hábito (de 5 a 720), dentro da janela de Ajustes → Lembretes (padrão das 8h às 22h). O intervalo conta do último aviso ou do último "Bebi". Continuam depois de marcar (água se bebe o dia todo); param com "Silenciar hoje" ou "Pular hoje". Com o app em segundo plano, vão também como notificação do sistema, com os botões "Bebi" e "Silenciar hoje".
 - **Marcado sem foco**: a hora da marcação é a realizada. Item de um dia que já passou, marcado depois, fica no próprio horário (não vira atraso).
 - **API sem os campos novos**: o site funciona igual, só não mostra a hora realizada nem a tag de atraso.
@@ -120,6 +125,7 @@ O campo "Adicionar à pauta" entende frases e mostra a leitura antes de salvar:
 | `acordar 6h30 dias úteis` | hábito: dias úteis às 06:30 |
 | `lavar roupa toda terça e quinta às 19h por 2 semanas` | hábito por 2 semanas |
 | `dentista amanhã 14h #saúde` | item avulso amanhã às 14:00, na área Saúde |
+| `entregar relatório 16h urgente` | item avulso com prioridade Urgente (também `prioridade alta`, `!baixa`) |
 | `pagar a conta de luz 25/10` | item avulso no dia 25 |
 
 A área é adivinhada pelo título (água → Saúde, academia → Treino, estudar → Estudos…) e pode ser trocada na leitura.
@@ -162,6 +168,7 @@ web/
     ├── domain/
     │   ├── enums.js        espelho de StatusTarefa e PrioriedadeTarefa + tons das áreas
     │   ├── rotina.js       hábitos, sequências, constância, períodos, datas em série (funções puras)
+    │   ├── agenda.js       choques de horário, quem cede e horários livres (funções puras)
     │   └── frase.js        leitura das frases da adição rápida
     ├── ui/                 ícones, diálogo, menu, notificação (toast.js), fundo (fundo.js + agua.js, o shader da água),
     │                       notificações do sistema (notificar.js), lembretes, figuras, dica, paleta, "segure para marcar"
@@ -175,7 +182,7 @@ web/
 - **Camadas**: as telas só leem o estado e chamam ações de `state.js`. Só a camada `data` fala com a API.
   Trocar a API pelo modo demonstração é trocar a "fonte", sem mexer em nenhuma tela.
 - **Regras puras**: hábitos, sequências, constância e a leitura de frases ficam em `domain/`, sem DOM e sem API.
-  Os testes rodam no terminal, sem navegador: `node testes/rotina.test.mjs` (dentro da pasta web).
+  Os testes rodam no terminal, sem navegador: `node testes/rotina.test.mjs` e `node testes/agenda.test.mjs` (dentro da pasta web).
 - **Redesenho cirúrgico (morph)**: as telas geram o HTML inteiro e `morph()` mexe só no que mudou (cada item tem um `data-key`).
   Foco, rolagem e texto digitado são preservados.
 - **Em lote, com limite**: criar um hábito de 4 semanas manda dezenas de POST, no máximo 4 ao mesmo tempo, com o progresso numa notificação.
