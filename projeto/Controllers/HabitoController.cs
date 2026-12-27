@@ -81,6 +81,9 @@ namespace projeto.Controllers
         // e o site mostra a mensagem embaixo do campo.
         private void Validar(HabitoModel h)
         {
+            if (!Enum.IsDefined(h.Prioridade))
+                ModelState.AddModelError(nameof(h.Prioridade), "Use de 1 (Baixa) a 4 (Urgente).");
+
             if (string.IsNullOrWhiteSpace(h.Titulo))
                 ModelState.AddModelError(nameof(h.Titulo), "Dê um nome ao hábito.");
 
