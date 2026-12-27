@@ -53,6 +53,7 @@ namespace projeto.Repositorios
             habitoPorId.DataFim = habito.DataFim?.Date;
             habitoPorId.Ativo = habito.Ativo;
             habitoPorId.CategoriaId = habito.CategoriaId;
+            habitoPorId.Prioridade = habito.Prioridade;
 
             // As tarefas daqui para frente que ainda estão "A fazer" seguem a regra nova.
             // As já feitas, puladas ou em andamento ficam como estão: são o histórico.
@@ -82,6 +83,7 @@ namespace projeto.Repositorios
                 tarefa.Titulo = habitoPorId.Titulo;
                 tarefa.Descricao = habitoPorId.Descricao;
                 tarefa.CategoriaId = habitoPorId.CategoriaId;
+                tarefa.Prioridade = habitoPorId.Prioridade;
                 tarefa.DataInicio = inicio;
                 tarefa.DataLimite = fim;
             }
@@ -143,7 +145,7 @@ namespace projeto.Repositorios
                         DataInicio = inicio,
                         DataLimite = fim,
                         Status = StatusTarefa.AFazer,
-                        Prioridade = PrioriedadeTarefa.Media,
+                        Prioridade = habito.Prioridade,
                         UsuarioId = usuarioId,
                         CategoriaId = habito.CategoriaId,
                         HabitoId = habito.Id,
