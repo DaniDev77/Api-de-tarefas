@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using projeto.Enums;
 using projeto.Models;
 
 namespace projeto.Data.Map
@@ -27,6 +28,11 @@ namespace projeto.Data.Map
 
             builder.Property(x => x.DataInicio)
                 .IsRequired();
+
+            // os hábitos que já existem no banco ficam como Media
+            builder.Property(x => x.Prioridade)
+                .IsRequired()
+                .HasDefaultValue(PrioriedadeTarefa.Media);
 
             // sem HasDefaultValue(true): num bool, o EF trocaria um "false" do INSERT pelo padrão do banco
             builder.Property(x => x.Ativo)
