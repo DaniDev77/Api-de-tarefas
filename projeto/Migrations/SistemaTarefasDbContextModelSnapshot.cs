@@ -87,6 +87,11 @@ namespace projeto.Migrations
                     b.Property<int?>("LembrarACadaMinutos")
                         .HasColumnType("int");
 
+                    b.Property<int>("Prioridade")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(2);
+
                     b.Property<string>("Titulo")
                         .IsRequired()
                         .HasMaxLength(100)
