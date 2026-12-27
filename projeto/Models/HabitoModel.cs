@@ -1,3 +1,4 @@
+using projeto.Enums;
 using System.Text.Json.Serialization;
 
 namespace projeto.Models
@@ -24,6 +25,7 @@ namespace projeto.Models
 
         // Só para lembretes: de quanto em quanto tempo avisar. Ex.: 120 = a cada 2 horas.
         public int? LembrarACadaMinutos { get; set; }
+        public PrioriedadeTarefa Prioridade { get; set; } = PrioriedadeTarefa.Media;
 
         // Quando o hábito começa e, se quiser, quando acaba (nulo = sem prazo)
         public DateTime DataInicio { get; set; } = DateTime.Today;
